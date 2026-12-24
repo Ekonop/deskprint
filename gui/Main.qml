@@ -3,181 +3,433 @@ import QtQuick.Controls as Controls
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 
-Kirigami.ApplicationWindow {
+// Deskprint — Linear-dark, Apple-disciplined. Custom surfaces, no stock cards.
+Controls.ApplicationWindow {
     id: root
     title: "Deskprint"
-    width: 880
-    height: 640
-    minimumWidth: 640
-    minimumHeight: 480
+    width: 1040
+    height: 700
+    minimumWidth: 860
+    minimumHeight: 580
+    color: bg
+    font.family: "Inter"
 
-    // Closing hides to tray instead of quitting.
+    readonly property color bg: "#0c0e12"
+    readonly property color panel: "#12151c"
+    readonly property color card: "#161a23"
+    readonly property color cardHover: "#1b202c"
+    readonly property color stroke: "#232936"
+    readonly property color ink: "#eef1f6"
+    readonly property color inkDim: "#9aa4b5"
+    readonly property color inkFaint: "#5d6779"
+    readonly property color accent: "#6e7bff"
+    readonly property color accent2: "#9d6bff"
+    readonly property color good: "#3ddc97"
+    readonly property color warn: "#ffb454"
+
     onClosing: (close) => { close.accepted = false; root.hide() }
 
-    pageStack.initialPage: Kirigami.Page {
-        title: "Desktop snapshots"
-        padding: Kirigami.Units.largeSpacing
-
-        actions: [
-            Kirigami.Action {
-                text: "Refresh"
-                icon.name: "view-refresh"
-                onTriggered: backend.refresh()
+    component Chip: Rectangle {
+        property string label
+        property string value
+        radius: 12
+        color: root.card
+        border.color: root.stroke
+        implicitWidth: chipCol.implicitWidth + 28
+        implicitHeight: 58
+        Column {
+            id: chipCol
+            anchors.centerIn: parent
+            spacing: 1
+            Text {
+                text: value; color: root.ink
+                font.pixelSize: 19; font.weight: Font.DemiBold
+                anchors.horizontalCenter: parent.horizontalCenter
             }
-        ]
+            Text {
+                text: label; color: root.inkFaint; font.pixelSize: 11
+                anchors.horizontalCenter: parent.horizontalCenter
+            }
+        }
+    }
 
-        ColumnLayout {
-            anchors.fill: parent
-            spacing: Kirigami.Units.largeSpacing
+    component GhostButton: Controls.Button {
+        id: btn
+        font.pixelSize: 13
+        padding: 9
+        leftPadding: 14; rightPadding: 14
+        contentItem: Text {
+            text: btn.text; color: root.ink; font: btn.font
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+        }
+        background: Rectangle {
+            radius: 10
+            color: btn.hovered ? root.cardHover : root.card
+            border.color: root.stroke
+            Behavior on color { ColorAnimation { duration: 120 } }
+        }
+    }
 
-            // ---- status card ----
-            Kirigami.Card {
-                Layout.fillWidth: true
-                header: Kirigami.Heading { text: "This machine"; level: 3 }
-                contentItem: ColumnLayout {
-                    Controls.Label {
-                        text: backend.status
-                        wrapMode: Text.WordWrap
-                        Layout.fillWidth: true
+    RowLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        // ---------------- sidebar ----------------
+        Rectangle {
+            Layout.preferredWidth: 238
+            Layout.fillHeight: true
+            color: root.panel
+            Rectangle { // hairline
+                anchors.right: parent.right; width: 1; height: parent.height
+                color: root.stroke
+            }
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 20
+                spacing: 18
+
+                RowLayout {
+                    spacing: 12
+                    Rectangle {
+                        width: 42; height: 42; radius: 12
+                        gradient: Gradient {
+                            GradientStop { position: 0; color: root.accent }
+                            GradientStop { position: 1; color: root.accent2 }
+                        }
+                        Kirigami.Icon {
+                            anchors.centerIn: parent
+                            width: 22; height: 22
+                            source: "camera-photo"
+                            color: "white"
+                        }
                     }
-                    Controls.Label {
-                        text: backend.drift
-                        visible: backend.drift.length > 0
-                        opacity: 0.8
-                        wrapMode: Text.WordWrap
-                        Layout.fillWidth: true
+                    ColumnLayout {
+                        spacing: 0
+                        Text { text: "Deskprint"; color: root.ink
+                               font.pixelSize: 17; font.weight: Font.DemiBold }
+                        Text { text: "desktop, remembered"; color: root.inkFaint
+                               font.pixelSize: 11 }
                     }
-                    Controls.Label {
+                }
+
+                Rectangle { Layout.fillWidth: true; height: 1; color: root.stroke }
+
+                ColumnLayout {
+                    spacing: 4
+                    Text { text: "MACHINE"; color: root.inkFaint
+                           font.pixelSize: 10; font.weight: Font.DemiBold
+                           font.letterSpacing: 1.4 }
+                    Text { text: backend.machine; color: root.inkDim
+                           font.pixelSize: 13; lineHeight: 1.35 }
+                }
+
+                ColumnLayout {
+                    spacing: 6
+                    Text { text: "REMOTE"; color: root.inkFaint
+                           font.pixelSize: 10; font.weight: Font.DemiBold
+                           font.letterSpacing: 1.4 }
+                    RowLayout {
+                        spacing: 7
+                        Rectangle {
+                            width: 8; height: 8; radius: 4
+                            color: backend.remote.indexOf("none") >= 0
+                                   ? root.warn : root.good
+                        }
+                        Text {
+                            text: backend.remote.indexOf("none") >= 0
+                                  ? "Local only" : "Connected"
+                            color: root.inkDim; font.pixelSize: 13
+                        }
+                    }
+                    Text {
                         text: backend.remote
-                        opacity: 0.8
+                        color: root.inkFaint; font.pixelSize: 11
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
                     }
                 }
-            }
 
-            // ---- actions ----
-            RowLayout {
+                Item { Layout.fillHeight: true }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    radius: 14; color: root.card; border.color: root.stroke
+                    implicitHeight: schedCol.implicitHeight + 24
+                    ColumnLayout {
+                        id: schedCol
+                        anchors.fill: parent; anchors.margins: 14
+                        spacing: 4
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text { text: "Auto-snapshot"; color: root.ink
+                                   font.pixelSize: 13; font.weight: Font.Medium
+                                   Layout.fillWidth: true }
+                            Controls.Switch {
+                                checked: backend.scheduleEnabled
+                                onToggled: backend.toggleSchedule(checked)
+                            }
+                        }
+                        Text { text: "Every 6 hours, pushed to git."
+                               color: root.inkFaint; font.pixelSize: 11
+                               wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                    }
+                }
+            }
+        }
+
+        // ---------------- main ----------------
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            anchors.margins: 0
+            spacing: 0
+
+            ColumnLayout {
                 Layout.fillWidth: true
-                spacing: Kirigami.Units.smallSpacing
+                Layout.margins: 28
+                Layout.bottomMargin: 0
+                spacing: 20
 
-                Controls.Button {
-                    text: backend.busy ? "Working…" : "Capture now"
-                    icon.name: "camera-photo"
-                    highlighted: true
-                    enabled: !backend.busy
-                    onClicked: backend.capture(pushCheck.checked)
+                // header
+                RowLayout {
+                    Layout.fillWidth: true
+                    ColumnLayout {
+                        spacing: 3
+                        Layout.fillWidth: true
+                        RowLayout {
+                            spacing: 10
+                            Rectangle {
+                                width: 10; height: 10; radius: 5
+                                color: backend.inSync ? root.good : root.warn
+                                SequentialAnimation on opacity {
+                                    running: !backend.inSync
+                                    loops: Animation.Infinite
+                                    NumberAnimation { to: 0.35; duration: 700 }
+                                    NumberAnimation { to: 1; duration: 700 }
+                                }
+                            }
+                            Text {
+                                text: backend.headline
+                                color: root.ink; font.pixelSize: 26
+                                font.weight: Font.DemiBold
+                            }
+                        }
+                        Text { text: backend.subline; color: root.inkDim
+                               font.pixelSize: 13 }
+                    }
+                    GhostButton {
+                        text: "Refresh"
+                        onClicked: backend.refresh()
+                    }
+                    Controls.Button {
+                        id: captureBtn
+                        text: backend.busy ? "Capturing…" : "Capture now"
+                        enabled: !backend.busy
+                        font.pixelSize: 13; font.weight: Font.DemiBold
+                        padding: 10; leftPadding: 18; rightPadding: 18
+                        contentItem: Text {
+                            text: captureBtn.text; color: "white"
+                            font: captureBtn.font
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        background: Rectangle {
+                            radius: 11
+                            opacity: captureBtn.enabled ? 1 : 0.55
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0; color: root.accent }
+                                GradientStop { position: 1; color: root.accent2 }
+                            }
+                        }
+                        onClicked: backend.capture(pushCheck.checked)
+                    }
                 }
-                Controls.CheckBox {
-                    id: pushCheck
-                    text: "push to remote"
-                    checked: true
-                }
-                Controls.Button {
-                    text: "What changed?"
-                    icon.name: "document-compare"
-                    enabled: !backend.busy
-                    onClicked: backend.showDiff()
-                }
-                Controls.Button {
-                    text: "Restore plan"
-                    icon.name: "document-preview"
-                    enabled: !backend.busy
-                    onClicked: backend.restorePlan()
-                }
-                Item { Layout.fillWidth: true }
-                Controls.Label { text: "Auto-snapshot 6h" }
-                Controls.Switch {
-                    checked: backend.scheduleEnabled
-                    onToggled: backend.toggleSchedule(checked)
+
+                RowLayout {
+                    spacing: 10
+                    Repeater {
+                        model: backend.stats
+                        Chip { label: modelData.label; value: modelData.value }
+                    }
+                    Item { Layout.fillWidth: true }
+                    Controls.CheckBox {
+                        id: pushCheck
+                        text: "push after capture"
+                        checked: true
+                        font.pixelSize: 12
+                        contentItem: Text {
+                            text: pushCheck.text; color: root.inkDim
+                            font: pushCheck.font
+                            leftPadding: pushCheck.indicator.width + 8
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                    }
                 }
             }
 
-            // ---- timeline + detail ----
+            // timeline + detail
             RowLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                spacing: Kirigami.Units.largeSpacing
+                Layout.margins: 28
+                Layout.topMargin: 22
+                spacing: 22
 
                 ColumnLayout {
-                    Layout.preferredWidth: 340
+                    Layout.preferredWidth: 330
                     Layout.fillHeight: true
-                    Kirigami.Heading { text: "Timeline"; level: 4 }
+                    spacing: 10
+                    Text { text: "TIMELINE"; color: root.inkFaint
+                           font.pixelSize: 10; font.weight: Font.DemiBold
+                           font.letterSpacing: 1.4 }
                     ListView {
                         id: timelineView
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         clip: true
+                        spacing: 8
                         model: backend.timeline
-                        delegate: Controls.ItemDelegate {
+                        delegate: Rectangle {
                             width: timelineView.width
-                            highlighted: ListView.isCurrentItem
-                            contentItem: ColumnLayout {
-                                spacing: 0
-                                Controls.Label {
-                                    text: modelData.date
-                                    font.bold: true
-                                }
-                                Controls.Label {
-                                    text: modelData.title + "  ·  " + modelData.hash
-                                    opacity: 0.7
-                                    elide: Text.ElideRight
+                            height: 64
+                            radius: 14
+                            color: ListView.isCurrentItem ? root.cardHover : root.card
+                            border.color: ListView.isCurrentItem
+                                          ? root.accent : root.stroke
+                            Behavior on color { ColorAnimation { duration: 120 } }
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.margins: 14
+                                spacing: 12
+                                ColumnLayout {
+                                    spacing: 2
                                     Layout.fillWidth: true
+                                    Text { text: modelData.date; color: root.ink
+                                           font.pixelSize: 14
+                                           font.weight: Font.Medium }
+                                    Text { text: modelData.title; color: root.inkFaint
+                                           font.pixelSize: 11
+                                           elide: Text.ElideRight
+                                           Layout.fillWidth: true }
                                 }
+                                Text { text: modelData.hash; color: root.inkFaint
+                                       font.pixelSize: 11; font.family: "monospace" }
                             }
-                            onClicked: {
-                                timelineView.currentIndex = index
-                                backend.selectSnapshot(index)
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: {
+                                    timelineView.currentIndex = index
+                                    backend.selectSnapshot(index)
+                                }
                             }
                         }
-                        Controls.Label {
+                        Text {
                             anchors.centerIn: parent
                             visible: timelineView.count === 0
                             text: "No snapshots yet"
-                            opacity: 0.6
+                            color: root.inkFaint; font.pixelSize: 13
                         }
                     }
                 }
 
-                Kirigami.Separator { Layout.fillHeight: true }
-
                 ColumnLayout {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    Kirigami.Heading { text: "Snapshot"; level: 4 }
-                    Controls.Label {
-                        text: backend.detail
-                        wrapMode: Text.WordWrap
+                    spacing: 10
+                    Text { text: "SNAPSHOT"; color: root.inkFaint
+                           font.pixelSize: 10; font.weight: Font.DemiBold
+                           font.letterSpacing: 1.4 }
+                    Rectangle {
                         Layout.fillWidth: true
+                        radius: 14; color: root.card; border.color: root.stroke
+                        implicitHeight: detailCol.implicitHeight + 28
+                        ColumnLayout {
+                            id: detailCol
+                            anchors.fill: parent; anchors.margins: 16
+                            spacing: 12
+                            Text {
+                                text: backend.detail; color: root.inkDim
+                                font.pixelSize: 13; lineHeight: 1.45
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
+                            }
+                            RowLayout {
+                                spacing: 14
+                                Controls.CheckBox {
+                                    id: restorePkgs; text: "packages"; checked: true
+                                    font.pixelSize: 12
+                                    contentItem: Text {
+                                        text: restorePkgs.text; color: root.inkDim
+                                        font: restorePkgs.font
+                                        leftPadding: restorePkgs.indicator.width + 7
+                                        verticalAlignment: Text.AlignVCenter
+                                    }
+                                }
+                                Controls.CheckBox {
+                                    id: restoreCfgs; text: "config + services"
+                                    checked: true; font.pixelSize: 12
+                                    contentItem: Text {
+                                        text: restoreCfgs.text; color: root.inkDim
+                                        font: restoreCfgs.font
+                                        leftPadding: restoreCfgs.indicator.width + 7
+                                        verticalAlignment: Text.AlignVCenter
+                                    }
+                                }
+                                Item { Layout.fillWidth: true }
+                                GhostButton {
+                                    text: "Restore plan"
+                                    enabled: !backend.busy
+                                    onClicked: backend.restorePlan()
+                                }
+                                GhostButton {
+                                    text: "What changed?"
+                                    enabled: !backend.busy
+                                    onClicked: backend.showDiff()
+                                }
+                                Controls.Button {
+                                    id: restoreBtn
+                                    text: "Restore…"
+                                    enabled: !backend.busy
+                                    font.pixelSize: 13; font.weight: Font.Medium
+                                    padding: 9; leftPadding: 16; rightPadding: 16
+                                    contentItem: Text {
+                                        text: restoreBtn.text; color: root.warn
+                                        font: restoreBtn.font
+                                        horizontalAlignment: Text.AlignHCenter
+                                        verticalAlignment: Text.AlignVCenter
+                                    }
+                                    background: Rectangle {
+                                        radius: 10; color: "transparent"
+                                        border.color: root.warn
+                                        opacity: restoreBtn.hovered ? 1 : 0.65
+                                    }
+                                    onClicked: confirmDialog.open()
+                                }
+                            }
+                        }
                     }
-                    RowLayout {
-                        Controls.CheckBox {
-                            id: restorePkgs
-                            text: "packages"
-                            checked: true
-                        }
-                        Controls.CheckBox {
-                            id: restoreCfgs
-                            text: "config + services"
-                            checked: true
-                        }
-                        Controls.Button {
-                            text: "Restore…"
-                            icon.name: "edit-undo"
-                            enabled: !backend.busy
-                            onClicked: confirmDialog.open()
-                        }
-                    }
-                    Kirigami.Heading { text: "Log"; level: 4 }
-                    Controls.ScrollView {
+                    Text { text: "LOG"; color: root.inkFaint
+                           font.pixelSize: 10; font.weight: Font.DemiBold
+                           font.letterSpacing: 1.4 }
+                    Rectangle {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        Controls.TextArea {
-                            text: backend.log
-                            readOnly: true
-                            wrapMode: TextEdit.Wrap
-                            font.family: "monospace"
-                            font.pixelSize: 12
+                        radius: 14; color: "#0a0c10"; border.color: root.stroke
+                        Controls.ScrollView {
+                            anchors.fill: parent; anchors.margins: 6
+                            Controls.TextArea {
+                                text: backend.log.length > 0
+                                      ? backend.log
+                                      : "Ready. Capture, diff and restore output lands here."
+                                readOnly: true
+                                wrapMode: TextEdit.Wrap
+                                color: backend.log.length > 0
+                                       ? root.inkDim : root.inkFaint
+                                font.family: "monospace"; font.pixelSize: 12
+                                background: null
+                            }
                         }
                     }
                 }

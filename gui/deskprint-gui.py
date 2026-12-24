@@ -48,6 +48,10 @@ class Backend(QObject):
         self._busy = False
         self._schedule = False
         self._has_drift = False
+        self._headline = "Checking your desktop…"
+        self._subline = ""
+        self._machine = ""
+        self._stats = []
 
     # -- properties -------------------------------------------------------
     @pyqtProperty(str, notify=changed)
@@ -69,6 +73,26 @@ class Backend(QObject):
     @pyqtProperty(str, notify=changed)
     def detail(self):
         return self._detail
+
+    @pyqtProperty(str, notify=changed)
+    def headline(self):
+        return self._headline
+
+    @pyqtProperty(str, notify=changed)
+    def subline(self):
+        return self._subline
+
+    @pyqtProperty(str, notify=changed)
+    def machine(self):
+        return self._machine
+
+    @pyqtProperty("QVariantList", notify=changed)
+    def stats(self):
+        return self._stats
+
+    @pyqtProperty(bool, notify=changed)
+    def inSync(self):
+        return not self._has_drift
 
     @pyqtProperty(bool, notify=changed)
     def scheduleEnabled(self):
@@ -124,8 +148,19 @@ class Backend(QObject):
                             f"Last snapshot {m['captured_at'][:16].replace('T', ' ')} UTC · "
                             f"{m['config_files']} config files · {pkgs} packages · "
                             f"{m['user_services']} user services")
+            self._machine = f"{m['hostname']}\n{m['distro']}"
+            self._subline = (f"Last snapshot {m['captured_at'][:16].replace('T', ' ')} UTC"
+                             f" · kernel {m['kernel']}")
+            self._stats = [
+                {"label": "config files", "value": str(m["config_files"])},
+                {"label": "packages", "value": str(pkgs)},
+                {"label": "user services", "value": str(m["user_services"])},
+                {"label": "snapshots", "value": "—"},
+            ]
         else:
             self._status = "No snapshot yet — hit Capture now."
+            self._headline = "No snapshot yet"
+            self._subline = "Capture your first desktop picture."
         remote = git_out("remote", "get-url", "origin") if (REPO / ".git").exists() else ""
         self._remote = f"Remote: {remote}" if remote else \
             "Remote: none — snapshots are local only (set a private repo!)"
@@ -139,6 +174,8 @@ class Backend(QObject):
                 if len(parts) == 3:
                     self._timeline.append({"hash": parts[0], "date": parts[1],
                                            "title": parts[2]})
+        if self._stats:
+            self._stats[3]["value"] = str(len(self._timeline))
         self.changed.emit()
         if self._timeline:
             self.selectSnapshot(0)
@@ -162,8 +199,10 @@ class Backend(QObject):
                     summary = "; ".join(
                         l for l in lines if not l.startswith("  "))[:120]
                     self._drift = f"Drift vs snapshot: {summary}"
+                    self._headline = "Changes since last snapshot"
                 else:
                     self._drift = "In sync with the latest snapshot ✓"
+                    self._headline = "Your desktop is backed up"
             except Exception:
                 self._drift = ""
             self.changed.emit()
