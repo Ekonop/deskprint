@@ -26,7 +26,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 DEFAULT_REPO = Path.home() / "deskprint-snapshot"
 MAX_FILE_BYTES = 2 * 1024 * 1024          # skip anything bigger (not config)
 MAX_DIR_BYTES = 10 * 1024 * 1024          # cap for copied directories
@@ -1019,6 +1019,7 @@ def main(argv=None):
             "drift": drift, "next_run": next_scheduled_run(),
             "extra_paths": extra.read_text() if extra.is_file() else "",
             "repo": str(repo),
+            "latest_changes": _changes_summary(repo),
         }))
     elif args.cmd == "pin":
         print("pinned" if toggle_pin(repo, args.ref) else "unpinned")
@@ -1101,7 +1102,18 @@ def next_scheduled_run():
     parts = out.split()
     return " ".join(parts[:4]) if len(parts) >= 4 else ""
 
+def _changes_summary(repo):
+    try:
+        if len(history(repo, limit=2)) < 2:
+            return {}
+        c = changes_between(repo, "HEAD~1", "HEAD")
+        return {k: (v[:8] if isinstance(v, list) else v) for k, v in c.items()}
+    except Exception:
+        return {}
+
 if __name__ == "__main__":
     main()
+
+
 
 

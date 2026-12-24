@@ -11,6 +11,17 @@ const ACCENTS: Record<string, [string, string]> = {
   pink: ["#ff5c9e", "#c95cff"],
 };
 
+function relativeTime(iso: string): string {
+  const t = Date.parse(iso);
+  if (isNaN(t)) return "";
+  const mins = Math.max(0, Math.round((Date.now() - t) / 60000));
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.round(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return `${Math.round(hrs / 24)}d ago`;
+}
+
 function humanSize(n: number): string {
   let v = n || 0;
   for (const u of ["B", "KB", "MB", "GB"]) {
@@ -77,6 +88,11 @@ export default function App() {
       if (e.key === "k") run(push ? "capture_push" : "capture");
       if (e.key === "r") refresh();
       if (e.key === ",") setSettings(true);
+      if (e.key === "f") {
+        e.preventDefault();
+        document.getElementById("timeline-search")?.focus();
+      }
+      if (e.key === "Escape") setSettings(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -175,7 +191,7 @@ export default function App() {
           </div>
           <div className="dim">
             {manifest.captured_at
-              ? `Last snapshot ${manifest.captured_at} · kernel ${manifest.kernel ?? ""}${drift > 0 ? ` · ${drift} config files drifted` : ""}`
+              ? `Last snapshot ${relativeTime(manifest.captured_at)} · kernel ${manifest.kernel ?? ""}${drift > 0 ? ` · ${drift} config files drifted` : ""}`
               : "No snapshot yet — capture your first one."}
           </div>
 
@@ -195,12 +211,20 @@ export default function App() {
             <section className="timeline">
               <div className="side-label">TIMELINE</div>
               <input
+                id="timeline-search"
                 className="field"
-                placeholder="Search snapshots, notes, dates…"
+                placeholder="Search snapshots, notes, dates…  (Ctrl+F)"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
               <div className="snap-list">
+                {filtered.length === 0 && (
+                  <div className="empty">
+                    {history.length === 0
+                      ? "No snapshots yet. Capture your first one."
+                      : "No snapshots match your search."}
+                  </div>
+                )}
                 {filtered.map((h) => {
                   const idx = history.indexOf(h);
                   return (
@@ -235,6 +259,31 @@ export default function App() {
                     ? `Size ${humanSize(snap.size_bytes)}${snap.capture_seconds != null ? ` · captured in ${snap.capture_seconds}s` : ""}${snap.warnings > 0 ? ` · ${snap.warnings} warnings` : ""}\n${snap.config_files} config files · ${snap.packages} packages\nPackages: ${pkgLine}\n${manifest.user_services ?? 0} user services · ${manifest.system_services ?? 0} system services`
                     : "No snapshot selected."}
                 </p>
+                {selected === 0 && data.latest_changes && (
+                  <div className="chips">
+                    {(data.latest_changes.packages_added?.length ?? 0) > 0 && (
+                      <span className="chip green-chip">
+                        +{data.latest_changes.packages_added.length} pkgs
+                      </span>
+                    )}
+                    {(data.latest_changes.packages_removed?.length ?? 0) > 0 && (
+                      <span className="chip red-chip">
+                        −{data.latest_changes.packages_removed.length} pkgs
+                      </span>
+                    )}
+                    {((data.latest_changes.files_modified?.length ?? 0) +
+                      (data.latest_changes.files_added?.length ?? 0) +
+                      (data.latest_changes.files_deleted?.length ?? 0)) > 0 && (
+                      <span className="chip">
+                        {(data.latest_changes.files_modified?.length ?? 0) +
+                          (data.latest_changes.files_added?.length ?? 0) +
+                          (data.latest_changes.files_deleted?.length ?? 0)}{" "}
+                        files changed vs previous
+                      </span>
+                    )}
+                  </div>
+                )}
+                <StorageBars storage={data.storage ?? {}} />
                 <div className="actions">
                   <button className="ghost" disabled={busy} onClick={() => run("diff")}>What changed?</button>
                   <button className="ghost" disabled={busy || !snap} onClick={() => run("pin", snap.hash)}>
@@ -480,6 +529,30 @@ function Onboarding({ onDone, accent }: any) {
         {busy ? "Setting up…" : "Set up & take first snapshot"}
       </button>
       {status && <pre className="log" style={{ marginTop: 16 }}>{status}</pre>}
+    </div>
+  );
+}
+
+
+function StorageBars({ storage }: { storage: Record<string, number> }) {
+  const entries = Object.entries(storage).filter(([, v]) => v > 0);
+  const total = entries.reduce((a, [, v]) => a + v, 0) || 1;
+  if (entries.length === 0) return null;
+  return (
+    <div className="storage">
+      <div className="storage-bar">
+        {entries.map(([k, v], i) => (
+          <div
+            key={k}
+            className={`storage-seg seg-${i % 5}`}
+            style={{ width: `${(v / total) * 100}%` }}
+            title={`${k}: ${humanSize(v)}`}
+          />
+        ))}
+      </div>
+      <div className="faint small">
+        {entries.map(([k, v]) => `${k} ${humanSize(v)}`).join(" · ")}
+      </div>
     </div>
   );
 }

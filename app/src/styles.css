@@ -115,3 +115,23 @@ h1 { font-size: 25px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
 input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width: 16px; height: 16px; }
 ::-webkit-scrollbar { width: 9px; }
 ::-webkit-scrollbar-thumb { background: #232b3d; border-radius: 5px; }
+
+.empty { color: #646e84; font-size: 13px; padding: 18px 6px; text-align: center; }
+.chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
+.chip {
+  font-size: 11.5px; padding: 4px 10px; border-radius: 999px;
+  background: #161b26; border: 1px solid #232b3d; color: #9aa3b8;
+}
+.green-chip { color: #34d399; border-color: #14532d; }
+.red-chip { color: #f87171; border-color: #5b2121; }
+.storage { margin-top: 14px; }
+.storage-bar {
+  display: flex; height: 8px; border-radius: 4px; overflow: hidden;
+  background: #11141c; margin-bottom: 6px;
+}
+.storage-seg { height: 100%; }
+.seg-0 { background: var(--accent); }
+.seg-1 { background: var(--accent2); }
+.seg-2 { background: #38c8d8; }
+.seg-3 { background: #f5a623; }
+.seg-4 { background: #34d399; }

@@ -1,20 +1,48 @@
 #!/usr/bin/env bash
+# Deskprint installer: CLI engine always; desktop app when possible.
+#   ./install.sh              CLI + Tauri app if already built, else QML GUI
+#   ./install.sh --with-app   also build the Tauri app (needs node + cargo)
 set -euo pipefail
-SRC="$(dirname "$0")"
+SRC="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$HOME/.local/bin" "$HOME/.local/share/deskprint/gui" \
-         "$HOME/.local/share/applications"
+         "$HOME/.local/share/applications" \
+         "$HOME/.local/share/icons/hicolor/512x512/apps"
 install -m 0755 "$SRC/deskprint.py" "$HOME/.local/bin/deskprint"
 install -m 0644 "$SRC/deskprint.py" "$HOME/.local/share/deskprint/deskprint.py"
 echo "Installed: ~/.local/bin/deskprint (CLI)"
-if python3 -c "import PyQt6" 2>/dev/null; then
+
+if [ "${1:-}" = "--with-app" ]; then
+  echo "Building Tauri desktop app (npm + cargo)…"
+  (cd "$SRC/app" && npm install && npm run build)
+  (cd "$SRC/app/src-tauri" && cargo build --release)
+fi
+
+TAURI_BIN="$SRC/app/src-tauri/target/release/deskprint-app"
+if [ -x "$TAURI_BIN" ]; then
+  install -m 0755 "$TAURI_BIN" "$HOME/.local/bin/deskprint-gui"
+  install -m 0644 "$SRC/app/src-tauri/icons/icon.png" \
+          "$HOME/.local/share/icons/hicolor/512x512/apps/deskprint.png"
+  cat > "$HOME/.local/share/applications/deskprint.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Deskprint
+Comment=Snapshot your desktop to git and rebuild it anywhere
+Exec=deskprint-gui
+Icon=deskprint
+Categories=Utility;System;
+Keywords=backup;snapshot;dotfiles;kde;restore;
+DESKTOP
+  echo "Installed: ~/.local/bin/deskprint-gui (Tauri desktop app + tray)"
+elif python3 -c "import PyQt6" 2>/dev/null; then
   install -m 0755 "$SRC/gui/deskprint-gui.py" "$HOME/.local/bin/deskprint-gui"
   install -m 0644 "$SRC/gui/Main.qml" "$HOME/.local/share/deskprint/gui/Main.qml"
   install -m 0644 "$SRC/gui/deskprint.desktop" \
           "$HOME/.local/share/applications/deskprint.desktop"
-  echo "Installed: ~/.local/bin/deskprint-gui (KDE GUI + tray)"
+  echo "Installed: ~/.local/bin/deskprint-gui (legacy QML GUI; build the Tauri app with ./install.sh --with-app)"
 else
-  echo "PyQt6 not found — GUI skipped (install python-pyqt6 for the GUI)."
+  echo "No GUI installed. Build the desktop app: ./install.sh --with-app"
 fi
+
 # Inter Variable for the GUI (optional, non-fatal if offline)
 if ! fc-list 2>/dev/null | grep -qi "Inter"; then
   mkdir -p "$HOME/.local/share/fonts"
