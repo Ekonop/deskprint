@@ -53,6 +53,76 @@ Controls.ApplicationWindow {
         }
     }
 
+
+    component SectionLabel: Text {
+        color: root.inkFaint; font.pixelSize: 10
+        font.weight: Font.DemiBold; font.letterSpacing: 1.6
+    }
+    component SettingCard: Rectangle {
+        Layout.fillWidth: true
+        radius: 12; color: root.panel2; border.color: root.line
+        implicitHeight: childrenRect.height + 28
+        default property alias content: inner.data
+        ColumnLayout {
+            id: inner
+            anchors.fill: parent; anchors.margins: 14; spacing: 12
+        }
+    }
+    component ToggleRow: RowLayout {
+        property string label
+        property string hint
+        property bool checked: false
+        Layout.fillWidth: true
+        ColumnLayout {
+            spacing: 2; Layout.fillWidth: true
+            Text { text: label; color: root.ink; font.pixelSize: 13 }
+            Text { text: hint; color: root.inkDim; font.pixelSize: 11
+                   visible: hint.length > 0 }
+        }
+        Rectangle {
+            width: 46; height: 26; radius: 13
+            color: checked ? root.accent : "#333a4a"
+            Behavior on color { ColorAnimation { duration: 140 } }
+            Rectangle {
+                width: 20; height: 20; radius: 10; color: "white"
+                anchors.verticalCenter: parent.verticalCenter
+                x: checked ? 23 : 3
+                Behavior on x { NumberAnimation { duration: 140 } }
+            }
+            MouseArea { anchors.fill: parent
+                        onClicked: checked = !checked }
+        }
+    }
+    component SegButton: Rectangle {
+        property string text
+        property bool active: false
+        signal clicked()
+        width: 64; height: 32; radius: 9
+        color: active ? root.accent : root.panel
+        border.color: active ? root.accent : root.line
+        Text { anchors.centerIn: parent; text: parent.text
+               color: parent.active ? "white" : root.inkDim
+               font.pixelSize: 12; font.weight: Font.DemiBold }
+        MouseArea { anchors.fill: parent; onClicked: parent.clicked() }
+    }
+    component DarkField: Controls.TextField {
+        Layout.fillWidth: true
+        color: root.ink; placeholderTextColor: root.inkFaint
+        font.pixelSize: 13
+        background: Rectangle {
+            radius: 9; color: root.bg; border.color: root.line
+        }
+    }
+    component DarkArea: Controls.TextArea {
+        Layout.fillWidth: true
+        Layout.preferredHeight: 68
+        color: root.ink; placeholderTextColor: root.inkFaint
+        font.family: "monospace"; font.pixelSize: 12
+        background: Rectangle {
+            radius: 9; color: root.bg; border.color: root.line
+        }
+    }
+
     component GhostButton: Controls.Button {
         id: btn
         font.pixelSize: 13
@@ -329,7 +399,7 @@ Controls.ApplicationWindow {
                 GhostButton {
                     text: "Settings"
                     Layout.fillWidth: true
-                    onClicked: settingsDialog.open()
+                    onClicked: settingsOverlay.open()
                 }
 
                 Rectangle {
@@ -465,6 +535,10 @@ Controls.ApplicationWindow {
                     Text { text: "TIMELINE"; color: root.inkFaint
                            font.pixelSize: 10; font.weight: Font.DemiBold
                            font.letterSpacing: 1.4 }
+                    DarkField {
+                        id: timelineSearch
+                        placeholderText: "Search snapshots, notes, dates…"
+                    }
                     ListView {
                         id: timelineView
                         Layout.fillWidth: true
@@ -474,7 +548,11 @@ Controls.ApplicationWindow {
                         model: backend.timeline
                         delegate: Rectangle {
                             width: timelineView.width
-                            height: 78
+                            height: visible ? 78 : 0
+                            visible: timelineSearch.text === "" ||
+                                (modelData.date + modelData.hash + modelData.title +
+                                 (modelData.note || "")).toLowerCase()
+                                    .indexOf(timelineSearch.text.toLowerCase()) >= 0
                             radius: 14
                             color: ListView.isCurrentItem ? root.cardHover : root.card
                             border.color: ListView.isCurrentItem
@@ -492,7 +570,10 @@ Controls.ApplicationWindow {
                                            font.weight: Font.Medium }
                                     Text { text: modelData.size + " · " + modelData.config_files + " configs · " + modelData.packages + " pkgs"
                                            color: root.inkDim; font.pixelSize: 11 }
-                                    Text { text: modelData.title; color: root.inkFaint
+                                    Text { text: (modelData.pinned ? "📌 " : "") +
+                                           (modelData.note ? modelData.note
+                                                           : modelData.title)
+                                           color: modelData.note ? root.ink : root.inkFaint
                                            font.pixelSize: 11
                                            elide: Text.ElideRight
                                            Layout.fillWidth: true }
@@ -573,6 +654,11 @@ Controls.ApplicationWindow {
                                     onClicked: backend.showDiff()
                                 }
                                 GhostButton {
+                                    text: "Pin"
+                                    enabled: !backend.busy
+                                    onClicked: backend.togglePin(root.selected)
+                                }
+                                GhostButton {
                                     text: "Verify"
                                     enabled: !backend.busy
                                     onClicked: backend.runVerify()
@@ -604,6 +690,19 @@ Controls.ApplicationWindow {
                             }
                         }
                     }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        DarkField {
+                            id: noteField
+                            placeholderText: "Add a note to this snapshot…"
+                        }
+                        GhostButton {
+                            text: "Save note"
+                            enabled: !backend.busy
+                            onClicked: { backend.saveNote(root.selected, noteField.text)
+                                         noteField.text = "" }
+                        }
+                    }
                     Text { text: "LOG"; color: root.inkFaint
                            font.pixelSize: 10; font.weight: Font.DemiBold
                            font.letterSpacing: 1.4 }
@@ -633,123 +732,241 @@ Controls.ApplicationWindow {
 
     } // StackLayout
 
-    Kirigami.Dialog {
-        id: settingsDialog
-        title: "Settings"
-        standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
+    // ---------------------------------------------------------- settings
+    Rectangle {
+        id: settingsOverlay
+        anchors.fill: parent
+        color: "#b3000000"
+        visible: false
+        z: 50
         property var cfg: ({})
-        onOpened: {
+        property int hoursIdx: 3
+        property int accentIdx: 0
+
+        function open() {
             cfg = JSON.parse(backend.settingsJson)
             setRemote.text = cfg.remote || ""
-            setHours.currentIndex = [0,1,3,6,12,24].indexOf(cfg.schedule_hours)
+            hoursIdx = [0,1,3,6,12,24].indexOf(cfg.schedule_hours)
             setPush.checked = cfg.push_after_capture
             setShot.checked = cfg.capture_screenshot
             setEtc.checked = cfg.include_etc
             setPlasmoids.checked = cfg.include_plasmoids
             setNotify.checked = cfg.notify_on_capture
             setSizeWarn.value = cfg.size_warn_mb
-            setAccent.currentIndex =
-                ["violet","blue","green","orange","pink"].indexOf(cfg.accent)
+            accentIdx = ["violet","blue","green","orange","pink"].indexOf(cfg.accent)
             setTray.checked = cfg.tray_autostart
             setExtra.text = cfg.extra_paths || ""
+            visible = true
         }
-        onAccepted: backend.saveSettingsJson(JSON.stringify({
-            remote: setRemote.text,
-            schedule_hours: [0,1,3,6,12,24][setHours.currentIndex],
-            push_after_capture: setPush.checked,
-            capture_screenshot: setShot.checked,
-            include_etc: setEtc.checked,
-            include_plasmoids: setPlasmoids.checked,
-            notify_on_capture: setNotify.checked,
-            size_warn_mb: setSizeWarn.value,
-            accent: ["violet","blue","green","orange","pink"][setAccent.currentIndex],
-            tray_autostart: setTray.checked,
-            extra_paths: setExtra.text
-        }))
-
-        component Section: Text {
-            color: root.inkFaint; font.pixelSize: 10
-            font.weight: Font.DemiBold; font.letterSpacing: 1.4
-        }
-        component ToggleRow: RowLayout {
-            property string label
-            property alias checked: sw.checked
-            Layout.fillWidth: true
-            Text { text: label; color: root.ink; font.pixelSize: 13
-                   Layout.fillWidth: true }
-            Controls.Switch { id: sw }
+        function save() {
+            backend.saveSettingsJson(JSON.stringify({
+                remote: setRemote.text,
+                schedule_hours: [0,1,3,6,12,24][hoursIdx],
+                push_after_capture: setPush.checked,
+                capture_screenshot: setShot.checked,
+                include_etc: setEtc.checked,
+                include_plasmoids: setPlasmoids.checked,
+                notify_on_capture: setNotify.checked,
+                size_warn_mb: setSizeWarn.value,
+                accent: ["violet","blue","green","orange","pink"][accentIdx],
+                tray_autostart: setTray.checked,
+                extra_paths: setExtra.text
+            }))
+            visible = false
         }
 
-        Controls.ScrollView {
-            width: 500
-            height: 520
+        MouseArea { anchors.fill: parent
+                    onClicked: settingsOverlay.visible = false }
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(620, parent.width - 48)
+            height: Math.min(680, parent.height - 48)
+            radius: 16
+            color: root.panel
+            border.color: root.line
+            MouseArea { anchors.fill: parent }
+
             ColumnLayout {
-                width: 480
-                spacing: 12
+                anchors.fill: parent
+                anchors.margins: 22
+                spacing: 14
 
-                Section { text: "SYNC" }
-                Controls.TextField {
-                    id: setRemote
-                    placeholderText: "git@github.com:you/deskprint-snapshot.git"
-                    Layout.fillWidth: true
-                }
                 RowLayout {
                     Layout.fillWidth: true
-                    Text { text: "Auto-snapshot interval"; color: root.ink
-                           font.pixelSize: 13; Layout.fillWidth: true }
-                    Controls.ComboBox {
-                        id: setHours
-                        model: ["Off", "Every hour", "Every 3 hours",
-                                "Every 6 hours", "Every 12 hours", "Daily"]
+                    ColumnLayout {
+                        spacing: 2
+                        Text { text: "Settings"; color: root.ink
+                               font.pixelSize: 20; font.weight: Font.DemiBold }
+                        Text { text: "Everything here is wired through the engine"
+                               color: root.inkDim; font.pixelSize: 12 }
                     }
-                }
-                ToggleRow { id: setPush; label: "Push after capture by default" }
-
-                Section { text: "CAPTURE" }
-                ToggleRow { id: setShot
-                            label: "Include desktop screenshot (desktop.png)" }
-                ToggleRow { id: setEtc; label: "Include curated /etc files" }
-                ToggleRow { id: setPlasmoids; label: "Include plasmoid/widget code" }
-                RowLayout {
-                    Layout.fillWidth: true
-                    Text { text: "Warn if snapshot exceeds (MB)"
-                           color: root.ink; font.pixelSize: 13
-                           Layout.fillWidth: true }
-                    Controls.SpinBox {
-                        id: setSizeWarn; from: 0; to: 500; stepSize: 5
-                    }
-                }
-                Text { text: "Extra paths to capture (one per line, relative to ~)"
-                       color: root.inkDim; font.pixelSize: 12 }
-                Controls.TextArea {
-                    id: setExtra
-                    placeholderText: ".config/some-app/settings.conf"
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 64
-                    font.family: "monospace"; font.pixelSize: 12
+                    Item { Layout.fillWidth: true }
+                    GhostButton { text: "✕"
+                                  onClicked: settingsOverlay.visible = false }
                 }
 
-                Section { text: "NOTIFICATIONS & APP" }
-                ToggleRow { id: setNotify
-                            label: "Notify after each snapshot" }
-                ToggleRow { id: setTray
-                            label: "Start Deskprint tray at login" }
-                RowLayout {
+                Controls.ScrollView {
                     Layout.fillWidth: true
-                    Text { text: "Accent colour"; color: root.ink
-                           font.pixelSize: 13; Layout.fillWidth: true }
-                    Controls.ComboBox {
-                        id: setAccent
-                        model: ["Violet", "Blue", "Green", "Orange", "Pink"]
+                    Layout.fillHeight: true
+                    clip: true
+                    ColumnLayout {
+                        width: settingsOverlay.width - 110
+                        spacing: 18
+
+                        SectionLabel { text: "SYNC" }
+                        SettingCard {
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 12
+                                Text { text: "Git remote (private repo)"
+                                       color: root.ink; font.pixelSize: 13 }
+                                DarkField {
+                                    id: setRemote
+                                    placeholderText: "git@github.com:you/deskprint-snapshot.git"
+                                }
+                                Text { text: "Auto-snapshot interval"
+                                       color: root.ink; font.pixelSize: 13 }
+                                RowLayout {
+                                    spacing: 6
+                                    Repeater {
+                                        model: ["Off","1h","3h","6h","12h","Daily"]
+                                        delegate: SegButton {
+                                            text: modelData
+                                            active: settingsOverlay.hoursIdx === index
+                                            onClicked: settingsOverlay.hoursIdx = index
+                                        }
+                                    }
+                                }
+                                ToggleRow { id: setPush
+                                    label: "Push after capture by default"
+                                    hint: "Snapshots go to your private repo automatically" }
+                            }
+                        }
+
+                        SectionLabel { text: "CAPTURE" }
+                        SettingCard {
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 12
+                                ToggleRow { id: setShot
+                                    label: "Desktop screenshot"
+                                    hint: "Save desktop.png with each snapshot" }
+                                ToggleRow { id: setEtc
+                                    label: "Curated /etc files"
+                                    hint: "pacman.conf, fstab, hosts and friends" }
+                                ToggleRow { id: setPlasmoids
+                                    label: "Plasmoid / widget code"
+                                    hint: "Your custom Plasma widgets" }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    ColumnLayout {
+                                        spacing: 2
+                                        Text { text: "Size warning"
+                                               color: root.ink; font.pixelSize: 13 }
+                                        Text { text: "Warn above this snapshot size"
+                                               color: root.inkDim; font.pixelSize: 11 }
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    GhostButton { text: "−"
+                                        onClicked: setSizeWarn.value =
+                                            Math.max(0, setSizeWarn.value - 5) }
+                                    Text { id: setSizeWarn
+                                           property int value: 25
+                                           text: value + " MB"; color: root.ink
+                                           font.pixelSize: 13
+                                           Layout.minimumWidth: 64
+                                           horizontalAlignment: Text.AlignHCenter }
+                                    GhostButton { text: "+"
+                                        onClicked: setSizeWarn.value =
+                                            Math.min(500, setSizeWarn.value + 5) }
+                                }
+                                Text { text: "Extra paths (one per line, relative to ~)"
+                                       color: root.ink; font.pixelSize: 13 }
+                                DarkArea {
+                                    id: setExtra
+                                    placeholderText: ".config/some-app/settings.conf"
+                                }
+                            }
+                        }
+
+                        SectionLabel { text: "NOTIFICATIONS & APP" }
+                        SettingCard {
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 12
+                                ToggleRow { id: setNotify
+                                    label: "Notify after each snapshot"
+                                    hint: "Desktop notification with size and counts" }
+                                ToggleRow { id: setTray
+                                    label: "Start tray at login"
+                                    hint: "Deskprint lives in your system tray" }
+                                Text { text: "Accent colour"
+                                       color: root.ink; font.pixelSize: 13 }
+                                RowLayout {
+                                    spacing: 10
+                                    Repeater {
+                                        model: ["#6e7bff","#2f9bff","#1fc97a",
+                                                "#ff8a3d","#ff5c9e"]
+                                        delegate: Rectangle {
+                                            width: 34; height: 34; radius: 17
+                                            color: modelData
+                                            border.width:
+                                                settingsOverlay.accentIdx === index ? 3 : 0
+                                            border.color: "#ffffff"
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                onClicked: settingsOverlay.accentIdx = index
+                                            }
+                                        }
+                                    }
+                                }
+                                RowLayout {
+                                    spacing: 8
+                                    GhostButton {
+                                        text: "Run doctor"
+                                        onClicked: { settingsOverlay.visible = false
+                                                     backend.runDoctor() }
+                                    }
+                                    GhostButton {
+                                        text: "Export settings"
+                                        onClicked: backend.exportSettings()
+                                    }
+                                }
+                            }
+                        }
+                        Item { height: 4 }
                     }
                 }
-                GhostButton {
-                    text: "Run doctor (health check)"
-                    onClicked: { settingsDialog.close(); backend.runDoctor() }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text { text: "Ctrl+K capture · Ctrl+R refresh · Ctrl+, settings"
+                           color: root.inkFaint; font.pixelSize: 11 }
+                    Item { Layout.fillWidth: true }
+                    GhostButton { text: "Cancel"
+                                  onClicked: settingsOverlay.visible = false }
+                    Rectangle {
+                        width: 120; height: 36; radius: 10
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0; color: root.accent }
+                            GradientStop { position: 1; color: root.accent2 }
+                        }
+                        Text { anchors.centerIn: parent; text: "Save settings"
+                               color: "white"; font.pixelSize: 13
+                               font.weight: Font.DemiBold }
+                        MouseArea { anchors.fill: parent
+                                    onClicked: settingsOverlay.save() }
+                    }
                 }
             }
         }
     }
+
+    Shortcut { sequence: "Ctrl+K"; onActivated: backend.capture(true) }
+    Shortcut { sequence: "Ctrl+R"; onActivated: backend.refresh() }
+    Shortcut { sequence: "Ctrl+,"
+               onActivated: settingsOverlay.open() }
+    Shortcut { sequence: "Escape"
+               onActivated: settingsOverlay.visible = false }
 
     Kirigami.PromptDialog {
         id: confirmDialog

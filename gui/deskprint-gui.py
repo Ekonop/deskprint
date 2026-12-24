@@ -394,6 +394,33 @@ class Backend(QObject):
             print("Settings saved.")
         self._run_async(fn)
 
+    @pyqtProperty(str, notify=changed)
+    def nextRun(self):
+        nxt = engine.next_scheduled_run()
+        parts = nxt.split()
+        return f"Next: {parts[0]} {parts[2][:5]}" if len(parts) >= 3 else ""
+
+    @pyqtSlot(int)
+    def togglePin(self, index):
+        h = self._timeline[index]["hash"]
+        self._run_async(lambda: print(
+            "Pinned " + h if engine.toggle_pin(REPO, h) else "Unpinned " + h))
+
+    @pyqtSlot(int, str)
+    def saveNote(self, index, text):
+        h = self._timeline[index]["hash"]
+        self._run_async(lambda: (engine.set_snapshot_note(REPO, h, text),
+                                 print(f"Note saved on {h}.")))
+
+    @pyqtSlot()
+    def exportSettings(self):
+        def fn():
+            dest = HOME / "Documents/deskprint-settings.json"
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(json.dumps(engine.load_config(), indent=2))
+            print(f"Settings exported: {dest}")
+        self._run_async(fn)
+
     @pyqtSlot()
     def runVerify(self):
         self._run_async(lambda: engine.verify(REPO))

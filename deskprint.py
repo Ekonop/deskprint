@@ -26,7 +26,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 DEFAULT_REPO = Path.home() / "deskprint-snapshot"
 MAX_FILE_BYTES = 2 * 1024 * 1024          # skip anything bigger (not config)
 MAX_DIR_BYTES = 10 * 1024 * 1024          # cap for copied directories
@@ -563,6 +563,7 @@ def history(repo: Path, limit=50):
     if not (repo / ".git").exists():
         return []
     rows = []
+    pins = pinned_hashes(repo)
     log = git(repo, "log", f"-{limit}",
               "--pretty=format:%h%x09%ad%x09%s",
               "--date=format:%Y-%m-%d %H:%M").stdout
@@ -580,6 +581,8 @@ def history(repo: Path, limit=50):
                             if not k.endswith("remotes.txt")),
             "capture_seconds": m.get("capture_seconds"),
             "warnings": len(m.get("warnings", [])),
+            "pinned": h in pins,
+            "note": snapshot_note(repo, h),
         })
     return rows
 
@@ -1027,3 +1030,42 @@ def main(argv=None):
 
 if __name__ == "__main__":
     main()
+
+
+# ---------------------------------------------------------- pro: pins/notes
+def pinned_hashes(repo: Path):
+    out = git(repo, "tag", "-l", "pin-*").stdout.splitlines()
+    result = set()
+    for tag in out:
+        h = git(repo, "rev-parse", "--short", tag).stdout.strip()
+        if h:
+            result.add(h)
+    return result
+
+
+def toggle_pin(repo: Path, ref: str):
+    full = git(repo, "rev-parse", ref).stdout.strip()
+    tag = f"pin-{full[:12]}"
+    if git(repo, "rev-parse", "-q", "--verify", f"refs/tags/{tag}").returncode == 0:
+        git(repo, "tag", "-d", tag)
+        return False
+    git(repo, "tag", tag, ref, check=True)
+    return True
+
+
+def snapshot_note(repo: Path, ref: str):
+    return git(repo, "notes", "show", ref).stdout.strip()
+
+
+def set_snapshot_note(repo: Path, ref: str, text: str):
+    if text.strip():
+        git(repo, "notes", "add", "-f", "-m", text.strip(), ref, check=True)
+    else:
+        git(repo, "notes", "remove", ref)
+
+
+def next_scheduled_run():
+    out = run(["systemctl", "--user", "list-timers", "deskprint.timer",
+               "--no-legend", "--no-pager"])
+    parts = out.split()
+    return " ".join(parts[:4]) if len(parts) >= 4 else ""
