@@ -1,5 +1,7 @@
 # Deskprint
 
+<p align="center"><img src="assets/deskprint.png" width="128" alt="Deskprint icon" /></p>
+
 **Snapshot your Linux desktop to git — and rebuild it anywhere.**
 
 Deskprint takes a Time-Machine-style picture of your machine: installed

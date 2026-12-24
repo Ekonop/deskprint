@@ -151,7 +151,10 @@ fn main() {
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &capture, &quit])?;
             let _tray = TrayIconBuilder::new()
-                .icon(app.default_window_icon().cloned().unwrap())
+                .icon(
+                    tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))
+                        .expect("tray icon"),
+                )
                 .tooltip("Deskprint — desktop, remembered")
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {

@@ -20,8 +20,14 @@ fi
 TAURI_BIN="$SRC/app/src-tauri/target/release/deskprint-app"
 if [ -x "$TAURI_BIN" ]; then
   install -m 0755 "$TAURI_BIN" "$HOME/.local/bin/deskprint-gui"
-  install -m 0644 "$SRC/app/src-tauri/icons/icon.png" \
-          "$HOME/.local/share/icons/hicolor/512x512/apps/deskprint.png"
+  for sz in 32 64 128 256 512; do
+    mkdir -p "$HOME/.local/share/icons/hicolor/${sz}x${sz}/apps"
+    install -m 0644 "$SRC/app/src-tauri/icons/${sz}x${sz}.png" \
+            "$HOME/.local/share/icons/hicolor/${sz}x${sz}/apps/deskprint.png"
+  done
+  mkdir -p "$HOME/.local/share/icons/hicolor/scalable/apps"
+  install -m 0644 "$SRC/assets/deskprint.svg" \
+          "$HOME/.local/share/icons/hicolor/scalable/apps/deskprint.svg"
   cat > "$HOME/.local/share/applications/deskprint.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application

@@ -734,7 +734,7 @@ def set_tray_autostart(home: Path, on: bool):
     if on:
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text("[Desktop Entry]\nType=Application\nName=Deskprint\n"
-                     "Exec=deskprint-gui\nIcon=camera-photo\n"
+                     "Exec=deskprint-gui\nIcon=deskprint\n"
                      "X-GNOME-Autostart-enabled=true\n")
     elif f.exists():
         f.unlink()

@@ -172,7 +172,7 @@ Controls.ApplicationWindow {
                             Kirigami.Icon {
                                 anchors.centerIn: parent
                                 width: 27; height: 27
-                                source: "camera-photo"; color: "white"
+                                source: "deskprint"; color: "white"
                             }
                         }
                         ColumnLayout {
@@ -344,7 +344,7 @@ Controls.ApplicationWindow {
                         Kirigami.Icon {
                             anchors.centerIn: parent
                             width: 22; height: 22
-                            source: "camera-photo"
+                            source: "deskprint"
                             color: "white"
                         }
                     }

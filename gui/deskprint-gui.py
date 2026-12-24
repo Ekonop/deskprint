@@ -260,7 +260,7 @@ class Backend(QObject):
             if hasattr(self, "tray"):
                 self.tray.setToolTip(f"Deskprint — {self._drift or self._status}")
                 self.tray.setIcon(QIcon.fromTheme(
-                    "dialog-warning" if self._has_drift else "camera-photo"))
+                    "dialog-warning" if self._has_drift else "deskprint"))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -538,7 +538,7 @@ def main():
         return 1
     window = qml_engine.rootObjects()[0]
 
-    tray = QSystemTrayIcon(QIcon.fromTheme("camera-photo"), app)
+    tray = QSystemTrayIcon(QIcon.fromTheme("deskprint"), app)
     tray.setToolTip("Deskprint")
     menu = QMenu()
     act_open = QAction("Open Deskprint", menu)
