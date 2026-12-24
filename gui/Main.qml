@@ -7,6 +7,7 @@ import org.kde.kirigami as Kirigami
 Controls.ApplicationWindow {
     id: root
     title: "Deskprint"
+    visible: true
     width: 1040
     height: 700
     minimumWidth: 860
