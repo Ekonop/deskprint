@@ -460,6 +460,7 @@ Controls.ApplicationWindow {
 
                 ColumnLayout {
                     Layout.preferredWidth: 330
+                    Layout.maximumWidth: 340
                     Layout.fillHeight: true
                     spacing: 10
                     Text { text: "TIMELINE"; color: root.inkFaint
@@ -517,6 +518,7 @@ Controls.ApplicationWindow {
 
                 ColumnLayout {
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 380
                     Layout.fillHeight: true
                     spacing: 10
                     Text { text: "SNAPSHOT"; color: root.inkFaint
