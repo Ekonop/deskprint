@@ -405,6 +405,18 @@ def main():
     backend.tray = tray
 
     backend.refresh()
+    render_to = ""
+    if "--render-to" in sys.argv:
+        render_to = sys.argv[sys.argv.index("--render-to") + 1]
+    if render_to:
+        from PyQt6.QtCore import QTimer
+        window.show()
+        def grab():
+            img = window.grabWindow()
+            img.save(render_to)
+            print(f"RENDERED {render_to} {img.width()}x{img.height()}")
+            app.quit()
+        QTimer.singleShot(2500, grab)
     if smoke:
         from PyQt6.QtCore import QTimer
         QTimer.singleShot(2500, lambda: (
