@@ -508,6 +508,145 @@ def restore(repo: Path, home: Path, apply=False, yes=False,
           "sign-ins from your password manager, set wallpaper if its path moved.")
 
 
+# ------------------------------------------------------------------- config
+def config_path(home=None):
+    return (home or Path.home()) / ".config/deskprint/config.json"
+
+
+def load_config(home=None):
+    f = config_path(home)
+    if f.is_file():
+        try:
+            return json.loads(f.read_text())
+        except Exception:
+            return {}
+    return {}
+
+
+def save_config(cfg, home=None):
+    f = config_path(home)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(cfg, indent=2) + "\n")
+    return f
+
+
+def configured_repo(home=None):
+    cfg = load_config(home)
+    return Path(cfg["repo"]).expanduser() if cfg.get("repo") else DEFAULT_REPO
+
+
+def github_user():
+    return run(["gh", "api", "user", "-q", ".login"]) if have("gh") else ""
+
+
+def setup_flow(repo: Path, home: Path, remote="", create_github="",
+               schedule_hours=6, capture_now=True, push_after=True):
+    """The onboarding pipeline, shared by `deskprint setup` and the GUI wizard."""
+    repo = Path(repo).expanduser()
+    ensure_repo(repo)
+    print(f"Snapshot repo: {repo}")
+    if create_github:
+        if not have("gh"):
+            raise SystemExit("GitHub CLI (gh) not found — install it and run "
+                             "`gh auth login`, or pass an existing remote URL.")
+        user = github_user()
+        if not user:
+            raise SystemExit("gh is not logged in — run `gh auth login` first.")
+        name = create_github.strip().split("/")[-1]
+        r = subprocess.run(["gh", "repo", "create", name, "--private",
+                            "--description",
+                            "Deskprint desktop snapshots (private)"],
+                           capture_output=True, text=True)
+        if r.returncode == 0:
+            print(f"Created private GitHub repo {user}/{name}")
+        else:
+            print(f"GitHub repo {user}/{name} may already exist — reusing it.")
+        remote = f"git@github.com:{user}/{name}.git"
+    if remote:
+        ensure_repo(repo, remote)
+        print(f"Remote: {remote}")
+        if remote_is_public(repo):
+            print("WARNING: that repo is PUBLIC. Snapshots reveal your "
+                  "software and habits — make it private.")
+    else:
+        print("No remote — snapshots stay on this machine only. "
+              "Add one later in Settings or `deskprint setup`.")
+    cfg = {"repo": str(repo), "remote": remote,
+           "schedule_hours": schedule_hours,
+           "push_after_capture": bool(push_after and remote),
+           "onboarded": True}
+    save_config(cfg, home)
+    print(f"Config saved: {config_path(home)}")
+    if schedule_hours:
+        schedule(home, schedule_hours, repo)
+    if capture_now:
+        m = capture(repo, home)
+        print(f"First snapshot: {m['config_files']} config files, "
+              f"packages {m['packages']}")
+        if remote and push_after:
+            push(repo)
+        else:
+            git(repo, "add", "-A")
+            if git(repo, "diff", "--cached", "--quiet").returncode != 0:
+                ts = datetime.now().strftime("%Y%m%d-%H%M%S")
+                git(repo, "commit", "-m", f"deskprint snapshot {ts}")
+                git(repo, "tag", f"snapshot-{ts}")
+                print(f"Committed snapshot-{ts} (local)")
+    print("Deskprint is set up. Run `deskprint doctor` anytime to verify.")
+    return cfg
+
+
+def doctor(repo: Path, home: Path):
+    checks = []
+    def add(ok, label, detail=""):
+        checks.append((bool(ok), label, detail))
+    add(have("git"), "git installed", run(["git", "--version"]))
+    cfg = load_config(home)
+    add(cfg.get("onboarded"), "onboarding complete",
+        str(config_path(home)) if cfg else "run: deskprint setup")
+    add((repo / ".git").exists(), "snapshot repo exists", str(repo))
+    add((repo / "manifest.json").is_file(), "at least one snapshot",
+        "run: deskprint capture" if not (repo / "manifest.json").is_file() else "")
+    remote = git(repo, "remote", "get-url", "origin").stdout.strip() \
+        if (repo / ".git").exists() else ""
+    add(remote, "git remote set", remote or "snapshots are local only")
+    if remote:
+        pub = remote_is_public(repo)
+        add(pub is not True, "remote repo is private",
+            "PUBLIC — fix this!" if pub else "private or unverifiable")
+    timer = run(["systemctl", "--user", "is-enabled", "deskprint.timer"])
+    add(timer == "enabled", "auto-snapshot timer",
+        timer or "off — enable in Settings or `deskprint schedule`")
+    try:
+        import PyQt6  # noqa
+        add(True, "GUI available (PyQt6)")
+    except Exception:
+        add(False, "GUI available (PyQt6)", "CLI only until python-pyqt6 is installed")
+    for ok, label, detail in checks:
+        print(f"{'✓' if ok else '✗'} {label}" + (f" — {detail}" if detail else ""))
+    return all(ok for ok, _, _ in checks)
+
+
+def interactive_setup(home: Path):
+    print("Deskprint setup — 4 questions, then your desktop is protected.\n")
+    repo = input(f"1) Snapshot folder [{DEFAULT_REPO}]: ").strip() or str(DEFAULT_REPO)
+    print("2) Where should snapshots be pushed?")
+    print("   [1] Create a new PRIVATE GitHub repo for me (needs gh, logged in)")
+    print("   [2] I already have a repo — I'll paste its URL")
+    print("   [3] Local only for now")
+    choice = input("   Choice [1]: ").strip() or "1"
+    remote, create = "", ""
+    if choice == "1":
+        create = input("   Repo name [deskprint-snapshot]: ").strip() or "deskprint-snapshot"
+    elif choice == "2":
+        remote = input("   Remote URL (git@github.com:you/repo.git): ").strip()
+    hours = input("3) Auto-snapshot every N hours (0 = off) [6]: ").strip() or "6"
+    first = (input("4) Take the first snapshot now? [Y/n]: ").strip().lower()
+             not in ("n", "no"))
+    setup_flow(Path(repo), home, remote=remote, create_github=create,
+               schedule_hours=int(hours), capture_now=first)
+
+
 # --------------------------------------------------------------------- misc
 def diff(repo: Path, home: Path):
     if not (repo / "manifest.json").is_file():
@@ -555,9 +694,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="deskprint", description=__doc__.splitlines()[0])
     ap.add_argument("--version", action="version", version=f"deskprint {VERSION}")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("init", "capture", "push", "restore", "diff", "status", "schedule"):
+    for name in ("init", "capture", "push", "restore", "diff", "status", "schedule", "setup", "doctor", "config"):
         p = sub.add_parser(name)
-        p.add_argument("--repo", type=Path, default=DEFAULT_REPO)
+        p.add_argument("--repo", type=Path, default=None)
         if name == "init":
             p.add_argument("--remote", default="")
         if name == "capture":
@@ -574,8 +713,20 @@ def main(argv=None):
             p.add_argument("--configs-only", action="store_true")
         if name == "schedule":
             p.add_argument("--hours", type=int, default=6)
+        if name == "setup":
+            p.add_argument("--remote", default="")
+            p.add_argument("--create-github", default="",
+                           help="create a private GitHub repo with this name")
+            p.add_argument("--schedule-hours", type=int, default=6)
+            p.add_argument("--no-capture", action="store_true")
+            p.add_argument("--yes", action="store_true",
+                           help="non-interactive (use flags/defaults)")
+        if name == "config":
+            p.add_argument("key", nargs="?", default="")
+            p.add_argument("value", nargs="?", default="")
     args = ap.parse_args(argv)
-    home, repo = Path.home(), args.repo.expanduser()
+    home = Path.home()
+    repo = args.repo.expanduser() if args.repo else configured_repo(home)
 
     if args.cmd == "init":
         ensure_repo(repo, args.remote)
@@ -611,6 +762,27 @@ def main(argv=None):
             print(f"No snapshot yet in {repo}. Run: deskprint capture")
     elif args.cmd == "schedule":
         schedule(home, args.hours, repo)
+    elif args.cmd == "setup":
+        if args.yes or args.remote or args.create_github:
+            setup_flow(repo, home, remote=args.remote,
+                       create_github=args.create_github,
+                       schedule_hours=args.schedule_hours,
+                       capture_now=not args.no_capture)
+        else:
+            interactive_setup(home)
+    elif args.cmd == "doctor":
+        raise SystemExit(0 if doctor(repo, home) else 1)
+    elif args.cmd == "config":
+        cfg = load_config(home)
+        if args.key and args.value:
+            cfg[args.key] = args.value
+            save_config(cfg, home)
+            print(f"{args.key} = {args.value}")
+        elif args.key:
+            print(cfg.get(args.key, ""))
+        else:
+            print(json.dumps(cfg, indent=2) if cfg
+                  else "No config yet — run: deskprint setup")
 
 
 if __name__ == "__main__":

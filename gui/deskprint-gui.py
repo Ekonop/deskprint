@@ -24,7 +24,7 @@ from PyQt6.QtGui import QAction, QIcon  # noqa: E402
 from PyQt6.QtQml import QQmlApplicationEngine  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon  # noqa: E402
 
-REPO = engine.DEFAULT_REPO
+REPO = engine.configured_repo()
 HOME = Path.home()
 
 
@@ -52,6 +52,18 @@ class Backend(QObject):
         self._subline = ""
         self._machine = ""
         self._stats = []
+        cfg = engine.load_config()
+        # Adopt a pre-existing setup (snapshot but no config) instead of
+        # forcing onboarding on someone already protected.
+        if not cfg.get("onboarded") and (REPO / "manifest.json").is_file():
+            engine.save_config({"repo": str(REPO), "remote": "",
+                                "schedule_hours": 6,
+                                "push_after_capture": False,
+                                "onboarded": True})
+            cfg = engine.load_config()
+        self._needs_setup = not cfg.get("onboarded")
+        self._cfg_remote = cfg.get("remote", "")
+        self._push_default = bool(cfg.get("push_after_capture", True))
 
     # -- properties -------------------------------------------------------
     @pyqtProperty(str, notify=changed)
@@ -93,6 +105,22 @@ class Backend(QObject):
     @pyqtProperty(bool, notify=changed)
     def inSync(self):
         return not self._has_drift
+
+    @pyqtProperty(bool, notify=changed)
+    def needsSetup(self):
+        return self._needs_setup
+
+    @pyqtProperty(str, notify=changed)
+    def cfgRemote(self):
+        return self._cfg_remote
+
+    @pyqtProperty(bool, notify=changed)
+    def pushDefault(self):
+        return self._push_default
+
+    @pyqtProperty(str, notify=changed)
+    def defaultRepo(self):
+        return str(REPO)
 
     @pyqtProperty(bool, notify=changed)
     def scheduleEnabled(self):
@@ -270,6 +298,53 @@ class Backend(QObject):
                                 "deskprint.timer"])
                 print("Auto-snapshot disabled.")
         self._run_async(fn)
+
+    @pyqtSlot(str, str, str, bool)
+    def runSetup(self, repo_path, mode, value, schedule_on):
+        """Onboarding wizard finish. mode: create | remote | local."""
+        def fn():
+            global REPO
+            REPO = Path(repo_path).expanduser() if repo_path else REPO
+            engine.setup_flow(
+                REPO, HOME,
+                remote=value if mode == "remote" else "",
+                create_github=(value or "deskprint-snapshot")
+                if mode == "create" else "",
+                schedule_hours=6 if schedule_on else 0,
+                capture_now=True, push_after=True)
+            self._needs_setup = False
+            cfg = engine.load_config()
+            self._cfg_remote = cfg.get("remote", "")
+            self._push_default = bool(cfg.get("push_after_capture", True))
+            self.changed.emit()
+        self._run_async(fn)
+
+    @pyqtSlot(str, bool, bool)
+    def saveSettings(self, remote, schedule_on, push_default):
+        def fn():
+            cfg = engine.load_config()
+            cfg.update({"repo": str(REPO), "remote": remote,
+                        "schedule_hours": 6 if schedule_on else 0,
+                        "push_after_capture": push_default,
+                        "onboarded": True})
+            engine.save_config(cfg)
+            if remote:
+                engine.ensure_repo(REPO, remote)
+                print(f"Remote set: {remote}")
+            if schedule_on:
+                engine.schedule(HOME, 6, REPO)
+            else:
+                subprocess.run(["systemctl", "--user", "disable", "--now",
+                                "deskprint.timer"], capture_output=True)
+                print("Auto-snapshot off.")
+            self._cfg_remote = remote
+            self._push_default = push_default
+            print("Settings saved.")
+        self._run_async(fn)
+
+    @pyqtSlot()
+    def runDoctor(self):
+        self._run_async(lambda: engine.doctor(REPO, HOME))
 
     @pyqtSlot(int)
     def selectSnapshot(self, index):

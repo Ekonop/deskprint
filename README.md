@@ -27,16 +27,38 @@ profiles, SSH/GPG keys, KDE Wallet. Capture is allowlist-based and
 secret-scanned (tokens are redacted, secret-looking files skipped).
 Pair deskprint with restic/borg for your actual files.
 
+## Install & first run
+
+```bash
+git clone https://github.com/Ekonop/deskprint
+cd deskprint && ./install.sh
+deskprint-gui        # first launch opens the onboarding wizard
+# …or headless:
+deskprint setup      # interactive: folder → GitHub → schedule → first snapshot
+```
+
+Onboarding (GUI wizard or `deskprint setup`) asks four things: snapshot
+folder, where snapshots go (**create a private GitHub repo for me** via
+`gh`, paste an existing remote, or local-only), auto-snapshot interval,
+and whether to take the first snapshot immediately. Answers land in
+`~/.config/deskprint/config.json`; change them anytime in the GUI
+Settings dialog, `deskprint config <key> <value>`, or by re-running setup.
+
+Non-interactive / scripted setup:
+
+```bash
+deskprint setup --yes --create-github deskprint-snapshot --schedule-hours 6
+deskprint setup --yes --remote git@github.com:you/deskprint-snapshot.git
+deskprint doctor     # health check: git, config, remote privacy, timer, GUI
+```
+
 ## Usage
 
 ```bash
-./install.sh                                  # → ~/.local/bin/deskprint
-# create a PRIVATE repo on GitHub first, e.g. you/deskprint-snapshot
-deskprint init --remote git@github.com:you/deskprint-snapshot.git
-deskprint capture --push                      # snapshot + commit + tag + push
-deskprint schedule --hours 6                  # systemd user timer, auto-snapshot
-deskprint status                              # last snapshot, remote, drift count
-deskprint diff                                # what changed since the snapshot
+deskprint capture --push   # snapshot + commit + tag + push
+deskprint status           # last snapshot, remote, drift
+deskprint diff             # what changed since the snapshot
+deskprint restore          # dry-run rebuild plan (--apply to do it)
 ```
 
 Every capture is a commit + `snapshot-YYYYMMDD-HHMMSS` tag, so the repo

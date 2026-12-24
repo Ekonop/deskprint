@@ -15,6 +15,5 @@ if python3 -c "import PyQt6" 2>/dev/null; then
 else
   echo "PyQt6 not found — GUI skipped (install python-pyqt6 for the GUI)."
 fi
-echo "Next: create a PRIVATE GitHub repo, then:"
-echo "  deskprint init --remote git@github.com:YOU/deskprint-snapshot.git"
-echo "  deskprint capture --push"
+echo "Next: run the onboarding wizard —"
+echo "  deskprint-gui    (or headless: deskprint setup)"

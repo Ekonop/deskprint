@@ -71,8 +71,182 @@ Controls.ApplicationWindow {
         }
     }
 
-    RowLayout {
+
+    Controls.StackLayout {
         anchors.fill: parent
+        currentIndex: backend.needsSetup ? 0 : 1
+
+        // ---------------- onboarding ----------------
+        Item {
+            Rectangle {
+                anchors.centerIn: parent
+                width: 580
+                height: onbCol.implicitHeight + 56
+                radius: 20
+                color: root.panel
+                border.color: root.stroke
+                ColumnLayout {
+                    id: onbCol
+                    anchors.fill: parent
+                    anchors.margins: 28
+                    spacing: 16
+
+                    RowLayout {
+                        spacing: 14
+                        Rectangle {
+                            width: 52; height: 52; radius: 15
+                            gradient: Gradient {
+                                GradientStop { position: 0; color: root.accent }
+                                GradientStop { position: 1; color: root.accent2 }
+                            }
+                            Kirigami.Icon {
+                                anchors.centerIn: parent
+                                width: 27; height: 27
+                                source: "camera-photo"; color: "white"
+                            }
+                        }
+                        ColumnLayout {
+                            spacing: 2
+                            Text { text: "Welcome to Deskprint"; color: root.ink
+                                   font.pixelSize: 22; font.weight: Font.DemiBold }
+                            Text { text: "Snapshot your desktop to git. Rebuild it anywhere."
+                                   color: root.inkDim; font.pixelSize: 13 }
+                        }
+                    }
+
+                    Text { text: "SNAPSHOT FOLDER"; color: root.inkFaint
+                           font.pixelSize: 10; font.weight: Font.DemiBold
+                           font.letterSpacing: 1.4 }
+                    Controls.TextField {
+                        id: onbRepo
+                        text: backend.defaultRepo
+                        color: root.ink; font.pixelSize: 13
+                        Layout.fillWidth: true
+                        background: Rectangle {
+                            radius: 10; color: root.card
+                            border.color: root.stroke
+                        }
+                    }
+
+                    Text { text: "WHERE SHOULD SNAPSHOTS GO?"; color: root.inkFaint
+                           font.pixelSize: 10; font.weight: Font.DemiBold
+                           font.letterSpacing: 1.4 }
+                    ColumnLayout {
+                        spacing: 8
+                        Controls.RadioButton {
+                            id: modeCreate; checked: true
+                            text: "Create a private GitHub repo for me"
+                            font.pixelSize: 13
+                            contentItem: Text {
+                                text: modeCreate.text; color: root.ink
+                                font: modeCreate.font
+                                leftPadding: modeCreate.indicator.width + 9
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                        }
+                        Controls.TextField {
+                            id: onbGithubName
+                            visible: modeCreate.checked
+                            text: "deskprint-snapshot"
+                            placeholderText: "repo name"
+                            color: root.ink; font.pixelSize: 13
+                            Layout.fillWidth: true; Layout.leftMargin: 30
+                            background: Rectangle {
+                                radius: 10; color: root.card
+                                border.color: root.stroke
+                            }
+                        }
+                        Controls.RadioButton {
+                            id: modeRemote
+                            text: "I already have a repo"
+                            font.pixelSize: 13
+                            contentItem: Text {
+                                text: modeRemote.text; color: root.ink
+                                font: modeRemote.font
+                                leftPadding: modeRemote.indicator.width + 9
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                        }
+                        Controls.TextField {
+                            id: onbRemote
+                            visible: modeRemote.checked
+                            placeholderText: "git@github.com:you/deskprint-snapshot.git"
+                            color: root.ink; font.pixelSize: 13
+                            Layout.fillWidth: true; Layout.leftMargin: 30
+                            background: Rectangle {
+                                radius: 10; color: root.card
+                                border.color: root.stroke
+                            }
+                        }
+                        Controls.RadioButton {
+                            id: modeLocal
+                            text: "Local only for now"
+                            font.pixelSize: 13
+                            contentItem: Text {
+                                text: modeLocal.text; color: root.ink
+                                font: modeLocal.font
+                                leftPadding: modeLocal.indicator.width + 9
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        ColumnLayout {
+                            spacing: 2
+                            Layout.fillWidth: true
+                            Text { text: "Auto-snapshot every 6 hours"
+                                   color: root.ink; font.pixelSize: 13
+                                   font.weight: Font.Medium }
+                            Text { text: "A systemd timer captures and pushes quietly."
+                                   color: root.inkFaint; font.pixelSize: 11 }
+                        }
+                        Controls.Switch { id: onbSchedule; checked: true }
+                    }
+
+                    Controls.Button {
+                        id: onbFinish
+                        text: backend.busy ? "Setting up…" : "Set up & take first snapshot"
+                        enabled: !backend.busy
+                        Layout.fillWidth: true
+                        font.pixelSize: 14; font.weight: Font.DemiBold
+                        padding: 13
+                        contentItem: Text {
+                            text: onbFinish.text; color: "white"
+                            font: onbFinish.font
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        background: Rectangle {
+                            radius: 12
+                            opacity: onbFinish.enabled ? 1 : 0.55
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0; color: root.accent }
+                                GradientStop { position: 1; color: root.accent2 }
+                            }
+                        }
+                        onClicked: backend.runSetup(
+                            onbRepo.text,
+                            modeCreate.checked ? "create"
+                                : modeRemote.checked ? "remote" : "local",
+                            modeCreate.checked ? onbGithubName.text
+                                : onbRemote.text,
+                            onbSchedule.checked)
+                    }
+                    Text {
+                        text: "Config, packages and tray apps — never your documents, " +
+                              "browser profiles or keys. Keep the repo private."
+                        color: root.inkFaint; font.pixelSize: 11
+                        wrapMode: Text.WordWrap; Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignHCenter
+                    }
+                }
+            }
+        }
+
+        RowLayout {
         spacing: 0
 
         // ---------------- sidebar ----------------
@@ -151,6 +325,12 @@ Controls.ApplicationWindow {
                 }
 
                 Item { Layout.fillHeight: true }
+
+                GhostButton {
+                    text: "Settings"
+                    Layout.fillWidth: true
+                    onClicked: settingsDialog.open()
+                }
 
                 Rectangle {
                     Layout.fillWidth: true
@@ -257,7 +437,7 @@ Controls.ApplicationWindow {
                     Controls.CheckBox {
                         id: pushCheck
                         text: "push after capture"
-                        checked: true
+                        checked: backend.pushDefault
                         font.pixelSize: 12
                         contentItem: Text {
                             text: pushCheck.text; color: root.inkDim
@@ -433,6 +613,50 @@ Controls.ApplicationWindow {
                         }
                     }
                 }
+            }
+        }
+    }
+
+        } // main RowLayout
+    } // StackLayout
+
+    Kirigami.Dialog {
+        id: settingsDialog
+        title: "Settings"
+        standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
+        onAccepted: backend.saveSettings(setRemote.text, setSchedule.checked,
+                                         setPush.checked)
+        ColumnLayout {
+            spacing: 14
+            width: 440
+            Text { text: "GIT REMOTE (PRIVATE REPO)"; color: root.inkFaint
+                   font.pixelSize: 10; font.weight: Font.DemiBold
+                   font.letterSpacing: 1.4 }
+            Controls.TextField {
+                id: setRemote
+                text: backend.cfgRemote
+                placeholderText: "git@github.com:you/deskprint-snapshot.git"
+                Layout.fillWidth: true
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Text { text: "Auto-snapshot every 6 hours"; Layout.fillWidth: true }
+                Controls.Switch {
+                    id: setSchedule
+                    checked: backend.scheduleEnabled
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Text { text: "Push after capture by default"; Layout.fillWidth: true }
+                Controls.Switch {
+                    id: setPush
+                    checked: backend.pushDefault
+                }
+            }
+            GhostButton {
+                text: "Run doctor (health check)"
+                onClicked: { settingsDialog.close(); backend.runDoctor() }
             }
         }
     }
