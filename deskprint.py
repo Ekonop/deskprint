@@ -1,0 +1,617 @@
+#!/usr/bin/env python3
+"""deskprint — a Time-Machine-style *picture* of your Linux desktop, in git.
+
+Not a file backup. deskprint captures how your machine is put together:
+installed packages, KDE/Plasma config, system-tray & autostart apps,
+systemd user services, shell/terminal config, curated /etc files, fonts,
+monitors and hardware notes — then commits that snapshot to a (private)
+git repo, e.g. on GitHub. On a fresh install, `deskprint restore`
+rebuilds the desktop from the snapshot.
+
+Your documents, photos and project files are deliberately NOT included.
+Pair this with a real backup (restic/borg) for those.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import re
+import shutil
+import socket
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+VERSION = "0.1.0"
+DEFAULT_REPO = Path.home() / "deskprint-snapshot"
+MAX_FILE_BYTES = 2 * 1024 * 1024          # skip anything bigger (not config)
+MAX_DIR_BYTES = 10 * 1024 * 1024          # cap for copied directories
+
+# ---------------------------------------------------------------- allowlists
+# Only these paths (relative to $HOME) are ever captured. An allowlist, not a
+# denylist: unknown config dirs may hold tokens, so they stay out by default.
+HOME_FILES = [
+    ".bashrc", ".bash_profile", ".profile", ".zshrc", ".zprofile",
+    ".tmux.conf", ".gitconfig", ".gtkrc-2.0",
+    ".config/fish/config.fish",
+    # KDE / Plasma
+    ".config/kdeglobals", ".config/kwinrc", ".config/kwinrulesrc",
+    ".config/kglobalshortcutsrc", ".config/khotkeysrc",
+    ".config/plasma-org.kde.plasma.desktop-appletsrc",
+    ".config/plasmashellrc", ".config/plasmarc", ".config/plasmanotifyrc",
+    ".config/kcminputrc", ".config/kscreenlockerrc", ".config/ksmserverrc",
+    ".config/ksplashrc", ".config/powerdevilrc",
+    ".config/powermanagementprofilesrc", ".config/kded5rc", ".config/kded6rc",
+    ".config/dolphinrc", ".config/arkrc", ".config/spectaclerc",
+    ".config/systemmonitorrc", ".config/konsolerc", ".config/katerc",
+    ".config/gwenviewrc", ".config/bluedevilglobalrc", ".config/ktimezonedrc",
+    ".config/plasma-localerc", ".config/kwinoutputconfig.json",
+    ".config/libinput-gestures.conf", ".config/mimeapps.list",
+    ".config/user-dirs.dirs", ".config/baloofilerc",
+    # terminals / editors / misc
+    ".config/alacritty/alacritty.toml", ".config/alacritty/alacritty.yml",
+    ".config/kitty/kitty.conf", ".config/micro/settings.json",
+    ".config/fontconfig/fonts.conf",
+    ".config/gtk-3.0/settings.ini", ".config/gtk-4.0/settings.ini",
+]
+HOME_DIRS = [  # (path, allowed suffixes or None for all small text files)
+    (".config/autostart", {".desktop"}),
+    (".config/systemd/user", {".service", ".timer", ".socket", ".path", ".target"}),
+    (".config/fish/conf.d", {".fish"}),
+    (".local/share/applications", {".desktop"}),
+    (".local/share/konsole", {".profile", ".colorscheme"}),
+    (".local/share/color-schemes", {".colors"}),
+    (".local/share/kwin/scripts", None),
+    (".local/share/plasma/plasmoids", None),
+]
+ETC_FILES = [
+    "pacman.conf", "mkinitcpio.conf", "hostname", "locale.conf",
+    "vconsole.conf", "environment", "fstab", "crypttab",
+]
+ETC_DIRS = ["sysctl.d", "modprobe.d", "udev/rules.d", "pacman.d/hooks"]
+SECRET_NAME_RE = re.compile(
+    r"(token|secret|credential|passwd|password|kwallet|\.pem$|\.key$|id_rsa|id_ed25519)", re.I)
+SECRET_PATTERNS = [
+    (re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"), "github-token"),
+    (re.compile(r"github_pat_[A-Za-z0-9_]{20,}"), "github-token"),
+    (re.compile(r"sk-[A-Za-z0-9]{20,}"), "api-key"),
+    (re.compile(r"AKIA[0-9A-Z]{16}"), "aws-key"),
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"), "private-key"),
+    (re.compile(r"(?i)\b(password|passwd|api[_-]?key|auth[_-]?token)\s*[:=]\s*\S+"), "credential-assignment"),
+]
+
+
+def run(cmd, timeout=20):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return p.stdout.strip() if p.returncode == 0 else ""
+    except Exception:
+        return ""
+
+
+def have(cmd):
+    return shutil.which(cmd) is not None
+
+
+def scrub(text: str):
+    """Redact secret-looking values. Returns (clean_text, [pattern names])."""
+    hits = []
+    for pat, name in SECRET_PATTERNS:
+        if pat.search(text):
+            hits.append(name)
+            text = pat.sub(f"[REDACTED:{name}]", text)
+    return text, hits
+
+
+def is_text(data: bytes) -> bool:
+    return b"\x00" not in data[:8192]
+
+
+# ------------------------------------------------------------------ capture
+def package_lists():
+    """{filename: [lines]} for every package manager present."""
+    out = {}
+    if have("pacman"):
+        out["pacman-native.txt"] = run(["pacman", "-Qqen"]).splitlines()
+        out["pacman-foreign.txt"] = run(["pacman", "-Qqem"]).splitlines()  # AUR etc.
+    if have("apt-mark"):
+        out["apt-manual.txt"] = run(["apt-mark", "showmanual"]).splitlines()
+    if have("dnf"):
+        out["dnf-user.txt"] = run(
+            ["dnf", "repoquery", "--userinstalled", "--qf", "%{name}"]).splitlines()
+    if have("flatpak"):
+        out["flatpak.txt"] = run(
+            ["flatpak", "list", "--app", "--columns=application"]).splitlines()
+        out["flatpak-remotes.txt"] = run(
+            ["flatpak", "remotes", "--columns=name,url"]).splitlines()
+    if have("snap"):
+        out["snap.txt"] = [l.split()[0] for l in
+                           run(["snap", "list"]).splitlines()[1:] if l.split()]
+    if have("pipx"):
+        try:
+            data = json.loads(run(["pipx", "list", "--json"]) or "{}")
+            out["pipx.txt"] = sorted(data.get("venvs", {}).keys())
+        except Exception:
+            pass
+    if have("cargo"):
+        out["cargo.txt"] = [l.split()[0] for l in
+                            run(["cargo", "install", "--list"]).splitlines()
+                            if l and not l.startswith(" ")]
+    if have("npm"):
+        try:
+            data = json.loads(run(["npm", "ls", "-g", "--depth=0", "--json"]) or "{}")
+            out["npm-global.txt"] = sorted(data.get("dependencies", {}).keys())
+        except Exception:
+            pass
+    return {k: sorted(set(v)) for k, v in out.items() if v}
+
+
+def enabled_units(scope):
+    txt = run(["systemctl", scope, "list-unit-files", "--state=enabled",
+               "--no-pager", "--no-legend"]) if have("systemctl") else ""
+    return sorted({l.split()[0] for l in txt.splitlines() if l.split()})
+
+
+def tray_items():
+    """Currently registered StatusNotifier (system tray) items, if reachable."""
+    for cmd in (["busctl", "--user", "get-property", "org.kde.StatusNotifierWatcher",
+                 "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher",
+                 "RegisteredStatusNotifierItems"],
+                ["qdbus6", "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
+                 "org.kde.StatusNotifierWatcher.RegisteredStatusNotifierItems"],
+                ["qdbus", "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
+                 "org.kde.StatusNotifierWatcher.RegisteredStatusNotifierItems"]):
+        if have(cmd[0]):
+            txt = run(cmd, timeout=8)
+            items = re.findall(r"[\w.-]+/StatusNotifierItem", txt)
+            if items:
+                return sorted(set(items))
+    return []
+
+
+def autostart_apps(home: Path):
+    apps = []
+    d = home / ".config/autostart"
+    if d.is_dir():
+        for f in sorted(d.glob("*.desktop")):
+            name = exec_ = ""
+            for line in f.read_text(errors="replace").splitlines():
+                if line.startswith("Name=") and not name:
+                    name = line[5:]
+                if line.startswith("Exec=") and not exec_:
+                    exec_ = line[5:]
+            apps.append(f"{f.name}\t{name}\t{exec_}")
+    return apps
+
+
+def copy_capture(src: Path, dest: Path, warnings: list, label: str,
+                 quiet_skip=False) -> bool:
+    """Copy one file into the snapshot, scrubbing secrets. True if captured."""
+    if SECRET_NAME_RE.search(src.name):
+        warnings.append(f"skipped (secret-looking name): {label}")
+        return False
+    try:
+        data = src.read_bytes()
+    except OSError:
+        return False
+    if len(data) > MAX_FILE_BYTES or not is_text(data):
+        if not quiet_skip:
+            warnings.append(f"skipped (binary/large): {label}")
+        return False
+    text, hits = scrub(data.decode("utf-8", errors="replace"))
+    if hits:
+        warnings.append(f"redacted {','.join(hits)} in {label}")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(text)
+    return True
+
+
+def extra_paths(home: Path):
+    f = home / ".config/deskprint/extra-paths.txt"
+    if not f.is_file():
+        return []
+    return [l.strip() for l in f.read_text().splitlines()
+            if l.strip() and not l.startswith("#")]
+
+
+def capture(repo: Path, home: Path, screenshot=False) -> dict:
+    repo.mkdir(parents=True, exist_ok=True)
+    warnings, captured, skipped_binary = [], [], 0
+    # fresh snapshot tree each time (git history is the timeline)
+    for sub in ("home", "etc", "packages", "services", "system"):
+        shutil.rmtree(repo / sub, ignore_errors=True)
+
+    for rel in HOME_FILES + extra_paths(home):
+        src = home / rel
+        if src.is_file() and copy_capture(src, repo / "home" / rel, warnings, rel):
+            captured.append(rel)
+    for rel, suffixes in HOME_DIRS:
+        src_dir = home / rel
+        if not src_dir.is_dir():
+            continue
+        total = 0
+        for src in sorted(src_dir.rglob("*")):
+            if not src.is_file() or ".git" in src.parts:
+                continue
+            if suffixes and src.suffix not in suffixes:
+                continue
+            total += src.stat().st_size
+            if total > MAX_DIR_BYTES:
+                warnings.append(f"truncated large dir: {rel}")
+                break
+            r = str(src.relative_to(home))
+            if copy_capture(src, repo / "home" / r, warnings, r, quiet_skip=True):
+                captured.append(r)
+            else:
+                skipped_binary += 1
+
+    etc = Path("/etc")
+    for name in ETC_FILES:
+        if (etc / name).is_file():
+            copy_capture(etc / name, repo / "etc" / name, warnings, f"/etc/{name}")
+    for d in ETC_DIRS:
+        if (etc / d).is_dir():
+            for src in sorted((etc / d).iterdir()):
+                if src.is_file():
+                    copy_capture(src, repo / "etc" / d / src.name, warnings,
+                                 f"/etc/{d}/{src.name}")
+
+    pkgs = package_lists()
+    for name, lines in pkgs.items():
+        (repo / "packages").mkdir(exist_ok=True)
+        (repo / "packages" / name).write_text("\n".join(lines) + "\n")
+
+    (repo / "services").mkdir(exist_ok=True)
+    user_units, system_units = enabled_units("--user"), enabled_units("--system")
+    (repo / "services/user-enabled.txt").write_text("\n".join(user_units) + "\n")
+    (repo / "services/system-enabled.txt").write_text("\n".join(system_units) + "\n")
+
+    sysd = repo / "system"; sysd.mkdir(exist_ok=True)
+    osrel = {}
+    if Path("/etc/os-release").is_file():
+        for line in Path("/etc/os-release").read_text().splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                osrel[k] = v.strip('"')
+    applets = home / ".config/plasma-org.kde.plasma.desktop-appletsrc"
+    wallpaper = ""
+    if applets.is_file():
+        m = re.findall(r"^Image=(.+)$", applets.read_text(errors="replace"), re.M)
+        wallpaper = m[0] if m else ""
+    plasmoids = sorted(p.name for p in
+                       (home / ".local/share/plasma/plasmoids").glob("*")) \
+        if (home / ".local/share/plasma/plasmoids").is_dir() else []
+    facts = {
+        "os-release.txt": "\n".join(f"{k}={v}" for k, v in sorted(osrel.items())),
+        "kernel.txt": platform.release(),
+        "cmdline.txt": Path("/proc/cmdline").read_text().strip()
+                       if Path("/proc/cmdline").exists() else "",
+        "shell.txt": os.environ.get("SHELL", ""),
+        "groups.txt": run(["id", "-nG"]),
+        "timezone.txt": run(["timedatectl", "show", "-p", "Timezone", "--value"]),
+        "locale.txt": run(["locale"]),
+        "monitors.txt": run(["kscreen-doctor", "-o"]) or run(["xrandr", "--query"]),
+        "hardware.txt": "\n".join(filter(None, [run(["lspci"]), run(["lsusb"])])),
+        "fonts.txt": "\n".join(sorted(set(
+            run(["fc-list", ":", "family"]).splitlines()))) if have("fc-list") else "",
+        "tray-items.txt": "\n".join(tray_items()),
+        "autostart-apps.txt": "\n".join(autostart_apps(home)),
+        "plasmoids.txt": "\n".join(plasmoids),
+        "wallpaper.txt": wallpaper,
+        "desktop.txt": "\n".join(f"{k}={os.environ.get(k,'')}" for k in
+                                 ("XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE",
+                                  "DESKTOP_SESSION")),
+    }
+    for name, text in facts.items():
+        if text:
+            clean, hits = scrub(text)
+            if hits:
+                warnings.append(f"redacted {','.join(hits)} in system/{name}")
+            (sysd / name).write_text(clean + "\n")
+
+    if screenshot:
+        shot = repo / "desktop.png"
+        for cmd in (["spectacle", "-b", "-n", "-o", str(shot)],
+                    ["grim", str(shot)], ["scrot", str(shot)]):
+            if have(cmd[0]) and subprocess.run(cmd).returncode == 0 and shot.exists():
+                warnings.append("desktop.png included — check it shows nothing private")
+                break
+
+    if skipped_binary:
+        warnings.append(f"skipped {skipped_binary} binary/large files in "
+                        "widget/script dirs (previews, fonts, .so, locales)")
+    manifest = {
+        "tool": "deskprint", "version": VERSION,
+        "captured_at": datetime.now(timezone.utc).isoformat(),
+        "hostname": socket.gethostname(),
+        "distro": osrel.get("PRETTY_NAME", platform.system()),
+        "kernel": platform.release(),
+        "desktop": os.environ.get("XDG_CURRENT_DESKTOP", ""),
+        "packages": {k: len(v) for k, v in pkgs.items()},
+        "user_services": len(user_units), "system_services": len(system_units),
+        "config_files": len(captured), "warnings": warnings,
+    }
+    (repo / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    (repo / "RESTORE.md").write_text(restore_doc(manifest))
+    return manifest
+
+
+def restore_doc(m):
+    pkgs = ", ".join(f"{k} ({v})" for k, v in m["packages"].items()) or "none"
+    return f"""# Deskprint snapshot — {m['hostname']}
+
+Captured {m['captured_at']} · {m['distro']} · kernel {m['kernel']} · {m['desktop']}
+
+- Packages: {pkgs}
+- Config files: {m['config_files']} · user services: {m['user_services']} · system services: {m['system_services']}
+
+## Rebuild this desktop on a fresh install
+
+```bash
+git clone <this-repo> ~/deskprint-snapshot
+cd ~/deskprint-snapshot   # or install deskprint first
+deskprint restore         # dry-run: shows the full plan, changes nothing
+deskprint restore --apply # install packages, restore config, enable services
+```
+
+Then log out and back in. Still manual by design: SSH/GPG keys, browser
+sign-ins, KDE Wallet, and anything in `etc/` (reviewed, never auto-applied).
+"""
+
+
+# ---------------------------------------------------------------------- git
+def git(repo: Path, *args, check=False):
+    p = subprocess.run(["git", "-C", str(repo), *args],
+                       capture_output=True, text=True)
+    if check and p.returncode != 0:
+        raise SystemExit(f"git {' '.join(args)} failed:\n{p.stderr.strip()}")
+    return p
+
+
+def ensure_repo(repo: Path, remote=""):
+    repo.mkdir(parents=True, exist_ok=True)
+    if not (repo / ".git").exists():
+        git(repo, "init", "-b", "main", check=True)
+        (repo / ".gitignore").write_text("*.log\n")
+    if remote:
+        if git(repo, "remote", "get-url", "origin").returncode == 0:
+            git(repo, "remote", "set-url", "origin", remote)
+        else:
+            git(repo, "remote", "add", "origin", remote)
+
+
+def remote_is_public(repo: Path):
+    """True/False if GitHub visibility is knowable via gh, else None."""
+    url = git(repo, "remote", "get-url", "origin").stdout.strip()
+    m = re.search(r"github\.com[:/]([^/]+/[^/.]+)", url)
+    if not m or not have("gh"):
+        return None
+    out = run(["gh", "repo", "view", m.group(1), "--json", "visibility",
+               "-q", ".visibility"])
+    return {"PUBLIC": True, "PRIVATE": False}.get(out.strip().upper())
+
+
+def push(repo: Path, allow_public=False):
+    ensure_repo(repo)
+    git(repo, "add", "-A", check=True)
+    if git(repo, "diff", "--cached", "--quiet").returncode == 0:
+        print("No changes since last snapshot.")
+    else:
+        ts = datetime.now().strftime("%Y%m%d-%H%M%S")
+        git(repo, "commit", "-m", f"deskprint snapshot {ts}", check=True)
+        git(repo, "tag", f"snapshot-{ts}")
+        print(f"Committed snapshot-{ts}")
+    if git(repo, "remote", "get-url", "origin").returncode != 0:
+        print("No git remote set — snapshot is local only.\n"
+              "Create a PRIVATE repo, then: deskprint init --remote <url>")
+        return
+    if remote_is_public(repo) and not allow_public:
+        raise SystemExit(
+            "REFUSING to push: the GitHub repo is PUBLIC. A desktop snapshot "
+            "reveals your software, paths and habits.\nMake it private, or "
+            "re-run with --allow-public if you really mean it.")
+    git(repo, "push", "-u", "origin", "HEAD", "--tags", check=True)
+    print("Pushed to origin (with snapshot tag).")
+
+
+# ------------------------------------------------------------------ restore
+def read_list(path: Path):
+    return [l.strip() for l in path.read_text().splitlines() if l.strip()] \
+        if path.is_file() else []
+
+
+def restore(repo: Path, home: Path, apply=False, yes=False,
+            packages_only=False, configs_only=False):
+    if not (repo / "manifest.json").is_file():
+        raise SystemExit(f"No snapshot in {repo} — run `deskprint capture` first.")
+    m = json.loads((repo / "manifest.json").read_text())
+    print(f"Snapshot: {m['hostname']} · {m['distro']} · {m['captured_at']}")
+    print("MODE:", "APPLY (changes will be made)" if apply else "dry-run (nothing changes)")
+
+    def confirm(what):
+        return yes or input(f"{what} [y/N] ").strip().lower() in ("y", "yes")
+
+    if not configs_only:
+        native = read_list(repo / "packages/pacman-native.txt")
+        foreign = read_list(repo / "packages/pacman-foreign.txt")
+        if native and have("pacman"):
+            missing = [p for p in native
+                       if subprocess.run(["pacman", "-Qq", p],
+                                         capture_output=True).returncode != 0]
+            print(f"\nPackages: {len(native)} native ({len(missing)} missing), "
+                  f"{len(foreign)} AUR/foreign")
+            if apply and missing and confirm(f"Install {len(missing)} native packages with pacman?"):
+                subprocess.run(["sudo", "pacman", "-S", "--needed", *missing])
+            helper = next((h for h in ("yay", "paru") if have(h)), None)
+            if foreign:
+                if helper:
+                    print(f"AUR via {helper}: {' '.join(foreign[:8])}…")
+                    if apply and confirm(f"Install {len(foreign)} AUR packages with {helper}?"):
+                        subprocess.run([helper, "-S", "--needed", *foreign])
+                else:
+                    print("No AUR helper found; install yay/paru, then:\n  yay -S --needed "
+                          + " ".join(foreign))
+        apt = read_list(repo / "packages/apt-manual.txt")
+        if apt and have("apt-get"):
+            print(f"\nAPT packages: {len(apt)}")
+            if apply and confirm("Install APT packages?"):
+                subprocess.run(["sudo", "apt-get", "install", "-y", *apt])
+        flat = read_list(repo / "packages/flatpak.txt")
+        if flat:
+            print(f"Flatpak apps: {', '.join(flat)}")
+            if apply and have("flatpak") and confirm("Install Flatpak apps from Flathub?"):
+                subprocess.run(["flatpak", "install", "-y", "flathub", *flat])
+
+    if not packages_only:
+        src_root = repo / "home"
+        files = sorted(p for p in src_root.rglob("*") if p.is_file()) \
+            if src_root.is_dir() else []
+        changed = [p for p in files
+                   if not (home / p.relative_to(src_root)).is_file()
+                   or hashlib.sha256(p.read_bytes()).hexdigest() !=
+                   hashlib.sha256((home / p.relative_to(src_root)).read_bytes()).hexdigest()]
+        print(f"\nConfig files: {len(files)} in snapshot, {len(changed)} differ from this machine")
+        for p in changed[:15]:
+            print(f"  ~/{p.relative_to(src_root)}")
+        if len(changed) > 15:
+            print(f"  … and {len(changed) - 15} more")
+        if apply and changed and confirm("Restore config files (current ones are backed up first)?"):
+            backup = home / ".local/share/deskprint" / \
+                ("pre-restore-" + datetime.now().strftime("%Y%m%d-%H%M%S"))
+            for p in changed:
+                dest = home / p.relative_to(src_root)
+                if dest.is_file():
+                    b = backup / p.relative_to(src_root)
+                    b.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(dest, b)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(p, dest)
+            print(f"Restored {len(changed)} files. Previous versions in {backup}")
+        units = read_list(repo / "services/user-enabled.txt")
+        print(f"User services to enable: {len(units)}")
+        if apply and units and confirm("Enable those user services?"):
+            run(["systemctl", "--user", "daemon-reload"])
+            for u in units:
+                subprocess.run(["systemctl", "--user", "enable", u],
+                               capture_output=True)
+    etc_files = sorted(p for p in (repo / "etc").rglob("*") if p.is_file()) \
+        if (repo / "etc").is_dir() else []
+    if etc_files:
+        print(f"\n/etc files ({len(etc_files)}) are never auto-applied — review and copy manually:")
+        for p in etc_files:
+            print(f"  sudo cp {p} /etc/{p.relative_to(repo / 'etc')}")
+    print("\nManual afterwards: log out/in, restore SSH/GPG keys + browser "
+          "sign-ins from your password manager, set wallpaper if its path moved.")
+
+
+# --------------------------------------------------------------------- misc
+def diff(repo: Path, home: Path):
+    if not (repo / "manifest.json").is_file():
+        raise SystemExit(f"No snapshot in {repo} yet.")
+    now = package_lists()
+    for name, lines in sorted(now.items()):
+        old = set(read_list(repo / "packages" / name))
+        added, removed = sorted(set(lines) - old), sorted(old - set(lines))
+        if added or removed:
+            print(f"{name}: +{len(added)} -{len(removed)}")
+            for p in added:
+                print(f"  + {p}")
+            for p in removed:
+                print(f"  - {p}")
+    src_root = repo / "home"
+    drift = []
+    if src_root.is_dir():
+        for p in sorted(src_root.rglob("*")):
+            if p.is_file():
+                cur = home / p.relative_to(src_root)
+                if not cur.is_file() or cur.read_bytes() != p.read_bytes():
+                    drift.append(str(p.relative_to(src_root)))
+    print(f"Config drift: {len(drift)} file(s) differ from snapshot")
+    for d in drift[:20]:
+        print(f"  ~/{d}")
+
+
+def schedule(home: Path, hours: int, repo: Path):
+    unit_dir = home / ".config/systemd/user"
+    unit_dir.mkdir(parents=True, exist_ok=True)
+    exe = shutil.which("deskprint") or f"{sys.executable} {Path(__file__).resolve()}"
+    (unit_dir / "deskprint.service").write_text(
+        "[Unit]\nDescription=Deskprint desktop snapshot\nAfter=network-online.target\n\n"
+        f"[Service]\nType=oneshot\nExecStart={exe} capture --repo {repo} --push\n")
+    (unit_dir / "deskprint.timer").write_text(
+        f"[Unit]\nDescription=Deskprint every {hours}h\n\n[Timer]\nOnBootSec=10min\n"
+        f"OnUnitActiveSec={hours}h\nPersistent=true\nRandomizedDelaySec=10min\n\n"
+        "[Install]\nWantedBy=timers.target\n")
+    run(["systemctl", "--user", "daemon-reload"])
+    subprocess.run(["systemctl", "--user", "enable", "--now", "deskprint.timer"])
+    print(f"Scheduled: snapshot + push every {hours}h (systemd user timer).")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="deskprint", description=__doc__.splitlines()[0])
+    ap.add_argument("--version", action="version", version=f"deskprint {VERSION}")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("init", "capture", "push", "restore", "diff", "status", "schedule"):
+        p = sub.add_parser(name)
+        p.add_argument("--repo", type=Path, default=DEFAULT_REPO)
+        if name == "init":
+            p.add_argument("--remote", default="")
+        if name == "capture":
+            p.add_argument("--push", action="store_true")
+            p.add_argument("--screenshot", action="store_true",
+                           help="also save desktop.png (check it before pushing!)")
+            p.add_argument("--allow-public", action="store_true")
+        if name == "push":
+            p.add_argument("--allow-public", action="store_true")
+        if name == "restore":
+            p.add_argument("--apply", action="store_true")
+            p.add_argument("--yes", action="store_true")
+            p.add_argument("--packages-only", action="store_true")
+            p.add_argument("--configs-only", action="store_true")
+        if name == "schedule":
+            p.add_argument("--hours", type=int, default=6)
+    args = ap.parse_args(argv)
+    home, repo = Path.home(), args.repo.expanduser()
+
+    if args.cmd == "init":
+        ensure_repo(repo, args.remote)
+        print(f"Snapshot repo ready at {repo}"
+              + (f" → {args.remote}" if args.remote else " (local only)"))
+        print("Tip: keep the GitHub repo PRIVATE. Then: deskprint capture --push")
+    elif args.cmd == "capture":
+        ensure_repo(repo)
+        m = capture(repo, home, screenshot=args.screenshot)
+        print(f"Captured {m['hostname']}: {m['config_files']} config files, "
+              f"packages {m['packages']}, {m['user_services']} user services")
+        for w in m["warnings"]:
+            print(f"  ! {w}")
+        if args.push:
+            push(repo, allow_public=args.allow_public)
+    elif args.cmd == "push":
+        push(repo, allow_public=args.allow_public)
+    elif args.cmd == "restore":
+        restore(repo, home, apply=args.apply, yes=args.yes,
+                packages_only=args.packages_only, configs_only=args.configs_only)
+    elif args.cmd == "diff":
+        diff(repo, home)
+    elif args.cmd == "status":
+        if (repo / "manifest.json").is_file():
+            m = json.loads((repo / "manifest.json").read_text())
+            print(f"Last snapshot: {m['captured_at']} on {m['hostname']} "
+                  f"({m['config_files']} config files, packages {m['packages']})")
+            print("Remote:", git(repo, "remote", "get-url", "origin").stdout.strip()
+                  or "(none — local only)")
+            dirty = git(repo, "status", "--porcelain").stdout.strip()
+            print("Uncommitted changes:", len(dirty.splitlines()) if dirty else 0)
+        else:
+            print(f"No snapshot yet in {repo}. Run: deskprint capture")
+    elif args.cmd == "schedule":
+        schedule(home, args.hours, repo)
+
+
+if __name__ == "__main__":
+    main()
