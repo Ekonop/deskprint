@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import deskprint
@@ -65,6 +66,24 @@ class CaptureTest(unittest.TestCase):
         with redirect_stdout(buf):
             deskprint.diff(self.repo, self.home)
         self.assertIn(".bashrc", buf.getvalue())
+
+
+class MonitorsFactTest(unittest.TestCase):
+    def test_missing_monitor_tools_keep_a_placeholder(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td) / "home"
+            repo = Path(td) / "repo"
+            home.mkdir(parents=True)
+            with mock.patch.object(deskprint, "run", return_value=""):
+                deskprint.capture(repo, home)
+            monitors = repo / "system/monitors.txt"
+            self.assertTrue(monitors.is_file())
+            first = monitors.read_text()
+            self.assertIn("no monitor output", first)
+            with mock.patch.object(deskprint, "run", return_value=""):
+                deskprint.capture(repo, home)
+            self.assertTrue(monitors.is_file())
+            self.assertEqual(monitors.read_text(), first)
 
 
 if __name__ == "__main__":
