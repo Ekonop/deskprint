@@ -123,6 +123,27 @@ class Backend(QObject):
     def defaultRepo(self):
         return str(REPO)
 
+    ACCENTS = {"violet": ("#6e7bff", "#9d6bff"), "blue": ("#2f9bff", "#38c8d8"),
+               "green": ("#1fc97a", "#7dd956"), "orange": ("#ff8a3d", "#ffb03d"),
+               "pink": ("#ff5c9e", "#c95cff")}
+
+    @pyqtProperty(str, notify=changed)
+    def accent(self):
+        return self.ACCENTS.get(engine.load_config().get("accent", "violet"),
+                                self.ACCENTS["violet"])[0]
+
+    @pyqtProperty(str, notify=changed)
+    def accent2(self):
+        return self.ACCENTS.get(engine.load_config().get("accent", "violet"),
+                                self.ACCENTS["violet"])[1]
+
+    @pyqtProperty(str, notify=changed)
+    def settingsJson(self):
+        cfg = engine.load_config()
+        extra = HOME / ".config/deskprint/extra-paths.txt"
+        cfg["extra_paths"] = extra.read_text() if extra.is_file() else ""
+        return json.dumps(cfg)
+
     @pyqtProperty(bool, notify=changed)
     def scheduleEnabled(self):
         return self._schedule
@@ -341,6 +362,35 @@ class Backend(QObject):
                 print("Auto-snapshot off.")
             self._cfg_remote = remote
             self._push_default = push_default
+            print("Settings saved.")
+        self._run_async(fn)
+
+    @pyqtSlot(str)
+    def saveSettingsJson(self, payload):
+        def fn():
+            data = json.loads(payload)
+            cfg = engine.load_config()
+            for key in engine.CONFIG_DEFAULTS:
+                if key in data and key not in ("repo", "onboarded"):
+                    cfg[key] = data[key]
+            cfg["onboarded"] = True
+            engine.save_config(cfg)
+            extra = HOME / ".config/deskprint/extra-paths.txt"
+            extra.parent.mkdir(parents=True, exist_ok=True)
+            extra.write_text(data.get("extra_paths", ""))
+            if cfg.get("remote"):
+                engine.ensure_repo(REPO, cfg["remote"])
+            hours = int(cfg.get("schedule_hours") or 0)
+            if hours:
+                engine.schedule(HOME, hours, REPO)
+            else:
+                subprocess.run(["systemctl", "--user", "disable", "--now",
+                                "deskprint.timer"], capture_output=True)
+                print("Auto-snapshot off.")
+            engine.set_tray_autostart(HOME, bool(cfg.get("tray_autostart")))
+            self._cfg_remote = cfg.get("remote", "")
+            self._push_default = bool(cfg.get("push_after_capture", True))
+            self.changed.emit()
             print("Settings saved.")
         self._run_async(fn)
 

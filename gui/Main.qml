@@ -22,8 +22,8 @@ Controls.ApplicationWindow {
     readonly property color ink: "#eef1f6"
     readonly property color inkDim: "#9aa4b5"
     readonly property color inkFaint: "#5d6779"
-    readonly property color accent: "#6e7bff"
-    readonly property color accent2: "#9d6bff"
+    readonly property color accent: backend.accent
+    readonly property color accent2: backend.accent2
     readonly property color good: "#3ddc97"
     readonly property color warn: "#ffb454"
 
@@ -637,39 +637,116 @@ Controls.ApplicationWindow {
         id: settingsDialog
         title: "Settings"
         standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
-        onAccepted: backend.saveSettings(setRemote.text, setSchedule.checked,
-                                         setPush.checked)
-        ColumnLayout {
-            spacing: 14
-            width: 440
-            Text { text: "GIT REMOTE (PRIVATE REPO)"; color: root.inkFaint
-                   font.pixelSize: 10; font.weight: Font.DemiBold
-                   font.letterSpacing: 1.4 }
-            Controls.TextField {
-                id: setRemote
-                text: backend.cfgRemote
-                placeholderText: "git@github.com:you/deskprint-snapshot.git"
-                Layout.fillWidth: true
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                Text { text: "Auto-snapshot every 6 hours"; Layout.fillWidth: true }
-                Controls.Switch {
-                    id: setSchedule
-                    checked: backend.scheduleEnabled
+        property var cfg: ({})
+        onOpened: {
+            cfg = JSON.parse(backend.settingsJson)
+            setRemote.text = cfg.remote || ""
+            setHours.currentIndex = [0,1,3,6,12,24].indexOf(cfg.schedule_hours)
+            setPush.checked = cfg.push_after_capture
+            setShot.checked = cfg.capture_screenshot
+            setEtc.checked = cfg.include_etc
+            setPlasmoids.checked = cfg.include_plasmoids
+            setNotify.checked = cfg.notify_on_capture
+            setSizeWarn.value = cfg.size_warn_mb
+            setAccent.currentIndex =
+                ["violet","blue","green","orange","pink"].indexOf(cfg.accent)
+            setTray.checked = cfg.tray_autostart
+            setExtra.text = cfg.extra_paths || ""
+        }
+        onAccepted: backend.saveSettingsJson(JSON.stringify({
+            remote: setRemote.text,
+            schedule_hours: [0,1,3,6,12,24][setHours.currentIndex],
+            push_after_capture: setPush.checked,
+            capture_screenshot: setShot.checked,
+            include_etc: setEtc.checked,
+            include_plasmoids: setPlasmoids.checked,
+            notify_on_capture: setNotify.checked,
+            size_warn_mb: setSizeWarn.value,
+            accent: ["violet","blue","green","orange","pink"][setAccent.currentIndex],
+            tray_autostart: setTray.checked,
+            extra_paths: setExtra.text
+        }))
+
+        component Section: Text {
+            color: root.inkFaint; font.pixelSize: 10
+            font.weight: Font.DemiBold; font.letterSpacing: 1.4
+        }
+        component ToggleRow: RowLayout {
+            property string label
+            property alias checked: sw.checked
+            Layout.fillWidth: true
+            Text { text: label; color: root.ink; font.pixelSize: 13
+                   Layout.fillWidth: true }
+            Controls.Switch { id: sw }
+        }
+
+        Controls.ScrollView {
+            width: 500
+            height: 520
+            ColumnLayout {
+                width: 480
+                spacing: 12
+
+                Section { text: "SYNC" }
+                Controls.TextField {
+                    id: setRemote
+                    placeholderText: "git@github.com:you/deskprint-snapshot.git"
+                    Layout.fillWidth: true
                 }
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                Text { text: "Push after capture by default"; Layout.fillWidth: true }
-                Controls.Switch {
-                    id: setPush
-                    checked: backend.pushDefault
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text { text: "Auto-snapshot interval"; color: root.ink
+                           font.pixelSize: 13; Layout.fillWidth: true }
+                    Controls.ComboBox {
+                        id: setHours
+                        model: ["Off", "Every hour", "Every 3 hours",
+                                "Every 6 hours", "Every 12 hours", "Daily"]
+                    }
                 }
-            }
-            GhostButton {
-                text: "Run doctor (health check)"
-                onClicked: { settingsDialog.close(); backend.runDoctor() }
+                ToggleRow { id: setPush; label: "Push after capture by default" }
+
+                Section { text: "CAPTURE" }
+                ToggleRow { id: setShot
+                            label: "Include desktop screenshot (desktop.png)" }
+                ToggleRow { id: setEtc; label: "Include curated /etc files" }
+                ToggleRow { id: setPlasmoids; label: "Include plasmoid/widget code" }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text { text: "Warn if snapshot exceeds (MB)"
+                           color: root.ink; font.pixelSize: 13
+                           Layout.fillWidth: true }
+                    Controls.SpinBox {
+                        id: setSizeWarn; from: 0; to: 500; stepSize: 5
+                    }
+                }
+                Text { text: "Extra paths to capture (one per line, relative to ~)"
+                       color: root.inkDim; font.pixelSize: 12 }
+                Controls.TextArea {
+                    id: setExtra
+                    placeholderText: ".config/some-app/settings.conf"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 64
+                    font.family: "monospace"; font.pixelSize: 12
+                }
+
+                Section { text: "NOTIFICATIONS & APP" }
+                ToggleRow { id: setNotify
+                            label: "Notify after each snapshot" }
+                ToggleRow { id: setTray
+                            label: "Start Deskprint tray at login" }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text { text: "Accent colour"; color: root.ink
+                           font.pixelSize: 13; Layout.fillWidth: true }
+                    Controls.ComboBox {
+                        id: setAccent
+                        model: ["Violet", "Blue", "Green", "Orange", "Pink"]
+                    }
+                }
+                GhostButton {
+                    text: "Run doctor (health check)"
+                    onClicked: { settingsDialog.close(); backend.runDoctor() }
+                }
             }
         }
     }

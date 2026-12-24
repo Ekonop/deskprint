@@ -26,7 +26,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 DEFAULT_REPO = Path.home() / "deskprint-snapshot"
 MAX_FILE_BYTES = 2 * 1024 * 1024          # skip anything bigger (not config)
 MAX_DIR_BYTES = 10 * 1024 * 1024          # cap for copied directories
@@ -231,7 +231,10 @@ def capture(repo: Path, home: Path, screenshot=False) -> dict:
         src = home / rel
         if src.is_file() and copy_capture(src, repo / "home" / rel, warnings, rel):
             captured.append(rel)
+    cfg = load_config(home)
     for rel, suffixes in HOME_DIRS:
+        if rel.endswith("plasmoids") and not cfg.get("include_plasmoids", True):
+            continue
         src_dir = home / rel
         if not src_dir.is_dir():
             continue
@@ -252,10 +255,10 @@ def capture(repo: Path, home: Path, screenshot=False) -> dict:
                 skipped_binary += 1
 
     etc = Path("/etc")
-    for name in ETC_FILES:
+    for name in (ETC_FILES if cfg.get("include_etc", True) else []):
         if (etc / name).is_file():
             copy_capture(etc / name, repo / "etc" / name, warnings, f"/etc/{name}")
-    for d in ETC_DIRS:
+    for d in (ETC_DIRS if cfg.get("include_etc", True) else []):
         if (etc / d).is_dir():
             for src in sorted((etc / d).iterdir()):
                 if src.is_file():
@@ -315,7 +318,7 @@ def capture(repo: Path, home: Path, screenshot=False) -> dict:
                 warnings.append(f"redacted {','.join(hits)} in system/{name}")
             (sysd / name).write_text(clean + "\n")
 
-    if screenshot:
+    if screenshot or cfg.get("capture_screenshot"):
         shot = repo / "desktop.png"
         for cmd in (["spectacle", "-b", "-n", "-o", str(shot)],
                     ["grim", str(shot)], ["scrot", str(shot)]):
@@ -342,7 +345,16 @@ def capture(repo: Path, home: Path, screenshot=False) -> dict:
         "user_services": len(user_units), "system_services": len(system_units),
         "config_files": len(captured), "warnings": warnings,
     }
+    warn_mb = cfg.get("size_warn_mb") or 0
+    if warn_mb and size_bytes > warn_mb * 1024 * 1024:
+        manifest["warnings"].append(
+            f"snapshot is {human_size(size_bytes)} — over your {warn_mb} MB "
+            "warning threshold (check plasmoids/extra paths)")
     (repo / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    if cfg.get("notify_on_capture"):
+        notify("Desktop snapshot captured",
+               f"{manifest['config_files']} config files · "
+               f"{human_size(size_bytes)}")
     (repo / "RESTORE.md").write_text(restore_doc(manifest))
     return manifest
 
@@ -683,14 +695,46 @@ def config_path(home=None):
     return (home or Path.home()) / ".config/deskprint/config.json"
 
 
+CONFIG_DEFAULTS = {
+    "repo": "", "remote": "", "schedule_hours": 6,
+    "push_after_capture": True, "onboarded": False,
+    "capture_screenshot": False,      # include desktop.png in snapshots
+    "include_etc": True,              # curated /etc files
+    "include_plasmoids": True,        # widget code under ~/.local/share/plasma
+    "notify_on_capture": True,        # desktop notification after auto-capture
+    "notify_on_drift": False,         # tray warning already covers this
+    "size_warn_mb": 25,               # warn if a snapshot exceeds this
+    "accent": "violet",               # violet | blue | green | orange | pink
+    "tray_autostart": False,          # start GUI+tray at login
+}
+
+
 def load_config(home=None):
+    cfg = dict(CONFIG_DEFAULTS)
     f = config_path(home)
     if f.is_file():
         try:
-            return json.loads(f.read_text())
+            cfg.update(json.loads(f.read_text()))
         except Exception:
-            return {}
-    return {}
+            pass
+    return cfg
+
+
+def notify(title, body):
+    if have("notify-send"):
+        subprocess.run(["notify-send", "-a", "Deskprint", title, body],
+                       capture_output=True)
+
+
+def set_tray_autostart(home: Path, on: bool):
+    f = home / ".config/autostart/deskprint-gui.desktop"
+    if on:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("[Desktop Entry]\nType=Application\nName=Deskprint\n"
+                     "Exec=deskprint-gui\nIcon=camera-photo\n"
+                     "X-GNOME-Autostart-enabled=true\n")
+    elif f.exists():
+        f.unlink()
 
 
 def save_config(cfg, home=None):
@@ -959,14 +1003,26 @@ def main(argv=None):
     elif args.cmd == "config":
         cfg = load_config(home)
         if args.key and args.value:
-            cfg[args.key] = args.value
+            if args.key not in CONFIG_DEFAULTS:
+                raise SystemExit(f"Unknown setting '{args.key}'. Known: "
+                                 + ", ".join(CONFIG_DEFAULTS))
+            default = CONFIG_DEFAULTS[args.key]
+            value = args.value
+            if isinstance(default, bool):
+                value = value.lower() in ("1", "true", "yes", "on")
+            elif isinstance(default, int):
+                value = int(value)
+            cfg[args.key] = value
             save_config(cfg, home)
-            print(f"{args.key} = {args.value}")
+            if args.key == "tray_autostart":
+                set_tray_autostart(home, value)
+            print(f"{args.key} = {value}")
         elif args.key:
             print(cfg.get(args.key, ""))
         else:
-            print(json.dumps(cfg, indent=2) if cfg
-                  else "No config yet — run: deskprint setup")
+            for k, v in cfg.items():
+                mark = "" if v != CONFIG_DEFAULTS.get(k) else "  (default)"
+                print(f"{k} = {v}{mark}")
 
 
 if __name__ == "__main__":
