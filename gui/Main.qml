@@ -72,7 +72,7 @@ Controls.ApplicationWindow {
     }
 
 
-    Controls.StackLayout {
+    StackLayout {
         anchors.fill: parent
         currentIndex: backend.needsSetup ? 0 : 1
 
