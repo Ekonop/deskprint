@@ -26,7 +26,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 DEFAULT_REPO = Path.home() / "deskprint-snapshot"
 MAX_FILE_BYTES = 2 * 1024 * 1024          # skip anything bigger (not config)
 MAX_DIR_BYTES = 10 * 1024 * 1024          # cap for copied directories
@@ -911,7 +911,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="deskprint", description=__doc__.splitlines()[0])
     ap.add_argument("--version", action="version", version=f"deskprint {VERSION}")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("init", "capture", "push", "restore", "diff", "status", "schedule", "setup", "doctor", "config", "history", "changes", "verify"):
+    for name in ("init", "capture", "push", "restore", "diff", "status", "schedule", "setup", "doctor", "config", "history", "changes", "verify", "gui-data", "pin", "note"):
         p = sub.add_parser(name)
         p.add_argument("--repo", type=Path, default=None)
         if name == "init":
@@ -938,6 +938,10 @@ def main(argv=None):
             p.add_argument("--no-capture", action="store_true")
             p.add_argument("--yes", action="store_true",
                            help="non-interactive (use flags/defaults)")
+        if name in ("pin", "note"):
+            p.add_argument("ref")
+            if name == "note":
+                p.add_argument("text", nargs="*", default=[])
         if name == "changes":
             p.add_argument("--from", dest="from_ref", default="HEAD~1")
             p.add_argument("--to", dest="to_ref", default="HEAD")
@@ -990,6 +994,37 @@ def main(argv=None):
                        capture_now=not args.no_capture)
         else:
             interactive_setup(home)
+    elif args.cmd == "gui-data":
+        cfg = load_config(home)
+        manifest = {}
+        if (repo / "manifest.json").is_file():
+            manifest = json.loads((repo / "manifest.json").read_text())
+        drift = 0
+        snap_home = repo / "home"
+        if manifest and snap_home.is_dir():
+            import hashlib
+            for f in snap_home.rglob("*"):
+                if not f.is_file():
+                    continue
+                live = home / f.relative_to(snap_home)
+                if not live.is_file() or hashlib.md5(
+                        f.read_bytes()).hexdigest() != hashlib.md5(
+                        live.read_bytes()).hexdigest():
+                    drift += 1
+        extra = home / ".config/deskprint/extra-paths.txt"
+        print(json.dumps({
+            "config": cfg, "manifest": manifest,
+            "history": history(repo, limit=50),
+            "storage": storage_breakdown(repo),
+            "drift": drift, "next_run": next_scheduled_run(),
+            "extra_paths": extra.read_text() if extra.is_file() else "",
+            "repo": str(repo),
+        }))
+    elif args.cmd == "pin":
+        print("pinned" if toggle_pin(repo, args.ref) else "unpinned")
+    elif args.cmd == "note":
+        set_snapshot_note(repo, args.ref, " ".join(args.text))
+        print("note saved")
     elif args.cmd == "history":
         for r in history(repo):
             print(f"{r['date']}  {r['hash']}  {human_size(r['size_bytes']):>9}  "
@@ -1026,10 +1061,6 @@ def main(argv=None):
             for k, v in cfg.items():
                 mark = "" if v != CONFIG_DEFAULTS.get(k) else "  (default)"
                 print(f"{k} = {v}{mark}")
-
-
-if __name__ == "__main__":
-    main()
 
 
 # ---------------------------------------------------------- pro: pins/notes
@@ -1069,3 +1100,8 @@ def next_scheduled_run():
                "--no-legend", "--no-pager"])
     parts = out.split()
     return " ".join(parts[:4]) if len(parts) >= 4 else ""
+
+if __name__ == "__main__":
+    main()
+
+

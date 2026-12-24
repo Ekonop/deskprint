@@ -89,6 +89,23 @@ previous snapshot (packages ±, files changed, services ±), stat chips
 track snapshot size and history-on-disk, and **Verify** / **Export
 report** give integrity checks and a shareable markdown report.
 
+## Desktop app (Tauri 2 + Rust + React/TypeScript)
+
+The GUI in `app/` is a Tauri 2 shell: Rust backend (allowlisted bridge to
+the engine CLI, tray icon, close-to-tray) + React/TypeScript frontend.
+The legacy PyQt6/QML GUI in `gui/` is kept for reference.
+
+Linux build:
+
+```bash
+# deps (Arch): webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg
+cd app
+npm install
+npm run build
+cd src-tauri && cargo build --release
+./target/release/deskprint-app
+```
+
 ## Safety
 
 - **Keep the snapshot repo private.** deskprint checks GitHub visibility
