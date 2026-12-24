@@ -617,7 +617,6 @@ Controls.ApplicationWindow {
         }
     }
 
-        } // main RowLayout
     } // StackLayout
 
     Kirigami.Dialog {
