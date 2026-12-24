@@ -59,6 +59,9 @@ deskprint capture --push   # snapshot + commit + tag + push
 deskprint status           # last snapshot, remote, drift
 deskprint diff             # what changed since the snapshot
 deskprint restore          # dry-run rebuild plan (--apply to do it)
+deskprint history          # timeline with snapshot sizes + storage breakdown
+deskprint changes          # package/service/file diff between snapshots
+deskprint verify           # fsck + manifest + secret-scan integrity check
 ```
 
 Every capture is a commit + `snapshot-YYYYMMDD-HHMMSS` tag, so the repo
@@ -77,6 +80,14 @@ Restore backs up any config it overwrites, never auto-applies `/etc`
 (it prints the exact `sudo cp` commands for review), and ends with the
 short manual list: re-login, keys and browser sign-ins from your
 password manager.
+
+## Observability
+
+Every snapshot records its size and capture time. The GUI timeline shows
+size/configs/packages per snapshot, the detail panel diffs against the
+previous snapshot (packages ±, files changed, services ±), stat chips
+track snapshot size and history-on-disk, and **Verify** / **Export
+report** give integrity checks and a shareable markdown report.
 
 ## Safety
 

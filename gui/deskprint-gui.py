@@ -21,7 +21,7 @@ for cand in (Path(__file__).resolve().parent.parent,
 import deskprint as engine  # noqa: E402
 
 from PyQt6.QtCore import QObject, QUrl, pyqtProperty, pyqtSignal, pyqtSlot  # noqa: E402
-from PyQt6.QtGui import QAction, QIcon  # noqa: E402
+from PyQt6.QtGui import QAction, QFont, QIcon  # noqa: E402
 from PyQt6.QtQml import QQmlApplicationEngine  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon  # noqa: E402
 
@@ -180,10 +180,14 @@ class Backend(QObject):
             self._machine = f"{m['hostname']}\n{m['distro']}"
             self._subline = (f"Last snapshot {m['captured_at'][:16].replace('T', ' ')} UTC"
                              f" · kernel {m['kernel']}")
+            bd = engine.storage_breakdown(REPO)
             self._stats = [
                 {"label": "config files", "value": str(m["config_files"])},
                 {"label": "packages", "value": str(pkgs)},
-                {"label": "user services", "value": str(m["user_services"])},
+                {"label": "snapshot size",
+                 "value": engine.human_size(m.get("size_bytes", 0))},
+                {"label": "history on disk",
+                 "value": engine.human_size(bd.get("git_history", 0))},
                 {"label": "snapshots", "value": "—"},
             ]
         else:
@@ -196,15 +200,12 @@ class Backend(QObject):
         self._schedule = engine.run(
             ["systemctl", "--user", "is-enabled", "deskprint.timer"]) == "enabled"
         self._timeline = []
-        if (REPO / ".git").exists():
-            for line in git_out("log", "--pretty=format:%h%x09%ad%x09%s",
-                                "--date=format:%Y-%m-%d %H:%M", "-30").splitlines():
-                parts = line.split("\t")
-                if len(parts) == 3:
-                    self._timeline.append({"hash": parts[0], "date": parts[1],
-                                           "title": parts[2]})
+        for r in engine.history(REPO, limit=30):
+            r = dict(r)
+            r["size"] = engine.human_size(r["size_bytes"])
+            self._timeline.append(r)
         if self._stats:
-            self._stats[3]["value"] = str(len(self._timeline))
+            self._stats[4]["value"] = str(len(self._timeline))
         self.changed.emit()
         if self._timeline:
             self.selectSnapshot(0)
@@ -344,6 +345,40 @@ class Backend(QObject):
         self._run_async(fn)
 
     @pyqtSlot()
+    def runVerify(self):
+        self._run_async(lambda: engine.verify(REPO))
+
+    @pyqtSlot()
+    def exportReport(self):
+        def fn():
+            from datetime import datetime
+            rows = engine.history(REPO)
+            bd = engine.storage_breakdown(REPO)
+            lines = [f"# Deskprint report — {datetime.now():%Y-%m-%d %H:%M}",
+                     "", f"Machine snapshot repo: `{REPO}`", "",
+                     "## Storage", ""]
+            lines += [f"- {k}: {engine.human_size(v)}"
+                      for k, v in bd.items() if v]
+            lines += ["", "## Snapshots", "",
+                      "| Date | Hash | Size | Configs | Packages |",
+                      "|---|---|---|---|---|"]
+            lines += [f"| {r['date']} | {r['hash']} | "
+                      f"{engine.human_size(r['size_bytes'])} | "
+                      f"{r['config_files']} | {r['packages']} |" for r in rows]
+            if len(rows) >= 2:
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    engine.print_changes(REPO, rows[1]["hash"], rows[0]["hash"])
+                lines += ["", "## Latest changes", "", "```",
+                          buf.getvalue().strip(), "```"]
+            dest = HOME / "Documents" / \
+                f"deskprint-report-{datetime.now():%Y%m%d-%H%M%S}.md"
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text("\n".join(lines) + "\n")
+            print(f"Report exported: {dest}")
+        self._run_async(fn)
+
+    @pyqtSlot()
     def runDoctor(self):
         self._run_async(lambda: engine.doctor(REPO, HOME))
 
@@ -355,13 +390,45 @@ class Backend(QObject):
         raw = git_out("show", f"{h}:manifest.json")
         try:
             m = json.loads(raw)
-            pkgs = ", ".join(f"{k.replace('.txt','')} {v}"
-                             for k, v in m["packages"].items())
-            self._detail = (f"{m['hostname']} · {m['distro']} · kernel {m['kernel']}\n"
-                            f"Captured {m['captured_at']}\n"
-                            f"{m['config_files']} config files · {pkgs}\n"
+            labels = {"pacman-native.txt": "pacman", "pacman-foreign.txt": "AUR",
+                      "flatpak.txt": "Flatpak", "cargo.txt": "cargo",
+                      "npm-global.txt": "npm", "apt-manual.txt": "apt",
+                      "dnf-user.txt": "dnf", "snap.txt": "snap",
+                      "pipx.txt": "pipx"}
+            pkgs = " · ".join(f"{labels.get(k, k.replace('.txt',''))} {v}"
+                              for k, v in m["packages"].items()
+                              if not k.endswith("remotes.txt"))
+            when = m["captured_at"][:16].replace("T", " ")
+            entry = self._timeline[index]
+            extra = f" · captured in {m['capture_seconds']}s" \
+                if m.get("capture_seconds") else ""
+            warn = f" · {len(m.get('warnings', []))} warnings" \
+                if m.get("warnings") else ""
+            self._detail = (f"{m['hostname']} · {m['distro']}\n"
+                            f"Captured {when} UTC · kernel {m['kernel']}\n"
+                            f"Size {entry['size']}{extra}{warn}\n"
+                            f"{m['config_files']} config files\n"
+                            f"Packages: {pkgs}\n"
                             f"{m['user_services']} user services · "
                             f"{m['system_services']} system services")
+            if index + 1 < len(self._timeline):
+                prev = self._timeline[index + 1]["hash"]
+                c = engine.changes_between(REPO, prev, h)
+                bits = []
+                if c["packages_added"]:
+                    bits.append(f"+{len(c['packages_added'])} pkgs "
+                                f"({', '.join(c['packages_added'][:4])})")
+                if c["packages_removed"]:
+                    bits.append(f"-{len(c['packages_removed'])} pkgs")
+                nf = (len(c["files_added"]) + len(c["files_modified"])
+                      + len(c["files_deleted"]))
+                if nf:
+                    bits.append(f"{nf} files changed")
+                if c["services_added"] or c["services_removed"]:
+                    bits.append(f"services +{len(c['services_added'])}"
+                                f"/-{len(c['services_removed'])}")
+                self._detail += "\nVs previous: " + \
+                    (" · ".join(bits) if bits else "no changes")
         except Exception:
             self._detail = git_out("show", "--stat", "--oneline", h)[:600]
         self.changed.emit()
@@ -371,6 +438,11 @@ def main():
     smoke = "--smoke-test" in sys.argv
     app = QApplication(sys.argv)
     app.setApplicationName("Deskprint")
+    _font = QFont()
+    _font.setFamilies(["Inter Variable", "Inter", "Fira Sans",
+                       "Noto Sans", "sans-serif"])
+    _font.setPixelSize(14)
+    app.setFont(_font)
     app.setOrganizationName("deskprint")
     app.setQuitOnLastWindowClosed(False)
 

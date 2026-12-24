@@ -15,5 +15,14 @@ if python3 -c "import PyQt6" 2>/dev/null; then
 else
   echo "PyQt6 not found — GUI skipped (install python-pyqt6 for the GUI)."
 fi
+# Inter Variable for the GUI (optional, non-fatal if offline)
+if ! fc-list 2>/dev/null | grep -qi "Inter"; then
+  mkdir -p "$HOME/.local/share/fonts"
+  if curl -fsSL -o "$HOME/.local/share/fonts/InterVariable.ttf" \
+      https://github.com/rsms/inter/raw/master/docs/font-files/InterVariable.ttf; then
+    fc-cache -f "$HOME/.local/share/fonts" >/dev/null 2>&1 || true
+    echo "Installed Inter Variable font for the GUI."
+  fi
+fi
 echo "Next: run the onboarding wizard —"
 echo "  deskprint-gui    (or headless: deskprint setup)"

@@ -69,3 +69,45 @@ class CaptureTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SetupDoctorTest(unittest.TestCase):
+    def test_setup_local_and_doctor(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td) / "home"
+            (home / ".config").mkdir(parents=True)
+            (home / ".config/kdeglobals").write_text("[General]\n")
+            repo = Path(td) / "snap"
+            cfg = deskprint.setup_flow(repo, home, schedule_hours=0)
+            self.assertTrue(cfg["onboarded"])
+            self.assertTrue((repo / "manifest.json").is_file())
+            self.assertEqual(deskprint.load_config(home)["repo"], str(repo))
+            # doctor: remote+timer off, so overall False but must not crash
+            self.assertFalse(deskprint.doctor(repo, home))
+
+    def test_config_roundtrip(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            deskprint.save_config({"repo": "/x", "onboarded": True}, home)
+            self.assertEqual(deskprint.configured_repo(home), Path("/x"))
+
+
+class ObservabilityTest(unittest.TestCase):
+    def test_history_changes_verify(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td) / "home"
+            (home / ".config").mkdir(parents=True)
+            (home / ".config/kdeglobals").write_text("[General]\nA=1\n")
+            repo = Path(td) / "snap"
+            deskprint.setup_flow(repo, home, schedule_hours=0)
+            (home / ".config/kdeglobals").write_text("[General]\nA=2\n")
+            deskprint.capture(repo, home)
+            deskprint.git(repo, "add", "-A")
+            deskprint.git(repo, "commit", "-m", "second")
+            hist = deskprint.history(repo)
+            self.assertEqual(len(hist), 2)
+            self.assertGreater(hist[0]["size_bytes"], 0)
+            c = deskprint.changes_between(repo, hist[1]["hash"], hist[0]["hash"])
+            self.assertIn("home/.config/kdeglobals", c["files_modified"])
+            self.assertTrue(deskprint.verify(repo))
+            self.assertIn("git_history", deskprint.storage_breakdown(repo))

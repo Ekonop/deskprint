@@ -8,12 +8,11 @@ Controls.ApplicationWindow {
     id: root
     title: "Deskprint"
     visible: true
-    width: 1040
-    height: 700
-    minimumWidth: 860
+    width: 1100
+    height: 720
+    minimumWidth: 940
     minimumHeight: 580
     color: bg
-    font.family: "Inter"
 
     readonly property color bg: "#0c0e12"
     readonly property color panel: "#12151c"
@@ -252,7 +251,7 @@ Controls.ApplicationWindow {
 
         // ---------------- sidebar ----------------
         Rectangle {
-            Layout.preferredWidth: 238
+            Layout.preferredWidth: 222
             Layout.fillHeight: true
             color: root.panel
             Rectangle { // hairline
@@ -428,13 +427,13 @@ Controls.ApplicationWindow {
                     }
                 }
 
-                RowLayout {
+                Flow {
+                    Layout.fillWidth: true
                     spacing: 10
                     Repeater {
                         model: backend.stats
                         Chip { label: modelData.label; value: modelData.value }
                     }
-                    Item { Layout.fillWidth: true }
                     Controls.CheckBox {
                         id: pushCheck
                         text: "push after capture"
@@ -459,8 +458,8 @@ Controls.ApplicationWindow {
                 spacing: 22
 
                 ColumnLayout {
-                    Layout.preferredWidth: 330
-                    Layout.maximumWidth: 340
+                    Layout.preferredWidth: 300
+                    Layout.maximumWidth: 310
                     Layout.fillHeight: true
                     spacing: 10
                     Text { text: "TIMELINE"; color: root.inkFaint
@@ -475,7 +474,7 @@ Controls.ApplicationWindow {
                         model: backend.timeline
                         delegate: Rectangle {
                             width: timelineView.width
-                            height: 64
+                            height: 78
                             radius: 14
                             color: ListView.isCurrentItem ? root.cardHover : root.card
                             border.color: ListView.isCurrentItem
@@ -491,6 +490,8 @@ Controls.ApplicationWindow {
                                     Text { text: modelData.date; color: root.ink
                                            font.pixelSize: 14
                                            font.weight: Font.Medium }
+                                    Text { text: modelData.size + " · " + modelData.config_files + " configs · " + modelData.packages + " pkgs"
+                                           color: root.inkDim; font.pixelSize: 11 }
                                     Text { text: modelData.title; color: root.inkFaint
                                            font.pixelSize: 11
                                            elide: Text.ElideRight
@@ -518,7 +519,7 @@ Controls.ApplicationWindow {
 
                 ColumnLayout {
                     Layout.fillWidth: true
-                    Layout.minimumWidth: 380
+                    Layout.minimumWidth: 330
                     Layout.fillHeight: true
                     spacing: 10
                     Text { text: "SNAPSHOT"; color: root.inkFaint
@@ -538,8 +539,9 @@ Controls.ApplicationWindow {
                                 wrapMode: Text.WordWrap
                                 Layout.fillWidth: true
                             }
-                            RowLayout {
-                                spacing: 14
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 10
                                 Controls.CheckBox {
                                     id: restorePkgs; text: "packages"; checked: true
                                     font.pixelSize: 12
@@ -560,7 +562,6 @@ Controls.ApplicationWindow {
                                         verticalAlignment: Text.AlignVCenter
                                     }
                                 }
-                                Item { Layout.fillWidth: true }
                                 GhostButton {
                                     text: "Restore plan"
                                     enabled: !backend.busy
@@ -570,6 +571,16 @@ Controls.ApplicationWindow {
                                     text: "What changed?"
                                     enabled: !backend.busy
                                     onClicked: backend.showDiff()
+                                }
+                                GhostButton {
+                                    text: "Verify"
+                                    enabled: !backend.busy
+                                    onClicked: backend.runVerify()
+                                }
+                                GhostButton {
+                                    text: "Export report"
+                                    enabled: !backend.busy
+                                    onClicked: backend.exportReport()
                                 }
                                 Controls.Button {
                                     id: restoreBtn

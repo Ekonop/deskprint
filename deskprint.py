@@ -26,7 +26,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 DEFAULT_REPO = Path.home() / "deskprint-snapshot"
 MAX_FILE_BYTES = 2 * 1024 * 1024          # skip anything bigger (not config)
 MAX_DIR_BYTES = 10 * 1024 * 1024          # cap for copied directories
@@ -219,6 +219,8 @@ def extra_paths(home: Path):
 
 
 def capture(repo: Path, home: Path, screenshot=False) -> dict:
+    import time as _time
+    _t0 = _time.time()
     repo.mkdir(parents=True, exist_ok=True)
     warnings, captured, skipped_binary = [], [], 0
     # fresh snapshot tree each time (git history is the timeline)
@@ -324,8 +326,13 @@ def capture(repo: Path, home: Path, screenshot=False) -> dict:
     if skipped_binary:
         warnings.append(f"skipped {skipped_binary} binary/large files in "
                         "widget/script dirs (previews, fonts, .so, locales)")
+    size_bytes = sum(f.stat().st_size for sub in ("home", "etc", "packages",
+                     "services", "system") if (repo / sub).is_dir()
+                     for f in (repo / sub).rglob("*") if f.is_file())
     manifest = {
         "tool": "deskprint", "version": VERSION,
+        "size_bytes": size_bytes,
+        "capture_seconds": round(_time.time() - _t0, 2),
         "captured_at": datetime.now(timezone.utc).isoformat(),
         "hostname": socket.gethostname(),
         "distro": osrel.get("PRETTY_NAME", platform.system()),
@@ -377,6 +384,10 @@ def ensure_repo(repo: Path, remote=""):
     if not (repo / ".git").exists():
         git(repo, "init", "-b", "main", check=True)
         (repo / ".gitignore").write_text("*.log\n")
+    # Fresh machines may have no git identity — commits must not silently fail.
+    if git(repo, "config", "user.email").returncode != 0:
+        git(repo, "config", "user.name", "Deskprint")
+        git(repo, "config", "user.email", "deskprint@localhost")
     if remote:
         if git(repo, "remote", "get-url", "origin").returncode == 0:
             git(repo, "remote", "set-url", "origin", remote)
@@ -508,6 +519,165 @@ def restore(repo: Path, home: Path, apply=False, yes=False,
           "sign-ins from your password manager, set wallpaper if its path moved.")
 
 
+# ------------------------------------------------------------- observability
+def human_size(n):
+    for unit in ("B", "KB", "MB", "GB"):
+        if abs(n) < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+
+
+def tree_size(repo: Path, ref: str) -> int:
+    """Total bytes of files in a snapshot commit."""
+    out = git(repo, "ls-tree", "-r", "-l", ref).stdout
+    total = 0
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 4 and parts[3].isdigit():
+            total += int(parts[3])
+    return total
+
+
+def manifest_at(repo: Path, ref: str):
+    raw = git(repo, "show", f"{ref}:manifest.json").stdout
+    try:
+        return json.loads(raw)
+    except Exception:
+        return {}
+
+
+def history(repo: Path, limit=50):
+    """Snapshot timeline with size + manifest summary per commit."""
+    if not (repo / ".git").exists():
+        return []
+    rows = []
+    log = git(repo, "log", f"-{limit}",
+              "--pretty=format:%h%x09%ad%x09%s",
+              "--date=format:%Y-%m-%d %H:%M").stdout
+    for line in log.splitlines():
+        parts = line.split("\t")
+        if len(parts) != 3:
+            continue
+        h, date, title = parts
+        m = manifest_at(repo, h)
+        rows.append({
+            "hash": h, "date": date, "title": title,
+            "size_bytes": m.get("size_bytes") or tree_size(repo, h),
+            "config_files": m.get("config_files", 0),
+            "packages": sum(v for k, v in m.get("packages", {}).items()
+                            if not k.endswith("remotes.txt")),
+            "capture_seconds": m.get("capture_seconds"),
+            "warnings": len(m.get("warnings", [])),
+        })
+    return rows
+
+
+def _list_at(repo: Path, ref: str, path: str):
+    raw = git(repo, "show", f"{ref}:{path}").stdout
+    return {l.strip() for l in raw.splitlines() if l.strip()}
+
+
+def changes_between(repo: Path, older: str, newer: str):
+    """Structured diff between two snapshots: packages, services, files."""
+    result = {"packages_added": [], "packages_removed": [],
+              "services_added": [], "services_removed": [],
+              "files_added": [], "files_modified": [], "files_deleted": []}
+    pkg_files = git(repo, "ls-tree", "-r", "--name-only", newer,
+                    "packages/").stdout.splitlines()
+    for pf in pkg_files:
+        if pf.endswith("remotes.txt"):
+            continue
+        a, b = _list_at(repo, older, pf), _list_at(repo, newer, pf)
+        result["packages_added"] += sorted(b - a)
+        result["packages_removed"] += sorted(a - b)
+    for sf, key in (("services/user-enabled.txt", "services"),):
+        a, b = _list_at(repo, older, sf), _list_at(repo, newer, sf)
+        result[f"{key}_added"] = sorted(b - a)
+        result[f"{key}_removed"] = sorted(a - b)
+    diff = git(repo, "diff", "--name-status", older, newer).stdout
+    for line in diff.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2:
+            continue
+        status, path = parts[0], parts[-1]
+        if path in ("manifest.json", "RESTORE.md"):
+            continue
+        bucket = {"A": "files_added", "M": "files_modified",
+                  "D": "files_deleted"}.get(status[0])
+        if bucket:
+            result[bucket].append(path)
+    return result
+
+
+def print_changes(repo: Path, older: str, newer: str):
+    c = changes_between(repo, older, newer)
+    print(f"Changes {older} → {newer}")
+    for key, label in (("packages_added", "+ packages"),
+                       ("packages_removed", "- packages"),
+                       ("services_added", "+ services"),
+                       ("services_removed", "- services")):
+        if c[key]:
+            print(f"{label} ({len(c[key])}): {', '.join(c[key][:20])}"
+                  + (" …" if len(c[key]) > 20 else ""))
+    for key, label in (("files_added", "added"), ("files_modified", "modified"),
+                       ("files_deleted", "deleted")):
+        if c[key]:
+            print(f"Files {label}: {len(c[key])}")
+            for f in c[key][:15]:
+                print(f"  {f}")
+    if not any(c.values()):
+        print("No differences.")
+    return c
+
+
+def storage_breakdown(repo: Path):
+    out = {}
+    for sub in ("home", "etc", "packages", "services", "system"):
+        d = repo / sub
+        out[sub] = sum(f.stat().st_size for f in d.rglob("*") if f.is_file()) \
+            if d.is_dir() else 0
+    git_dir = repo / ".git"
+    out["git_history"] = sum(f.stat().st_size for f in git_dir.rglob("*")
+                             if f.is_file()) if git_dir.is_dir() else 0
+    return out
+
+
+def verify(repo: Path):
+    """Integrity check: git fsck, manifest sanity, secret scan of snapshot."""
+    ok = True
+    fsck = git(repo, "fsck", "--no-progress")
+    print(("✓" if fsck.returncode == 0 else "✗") + " git object integrity (fsck)")
+    ok &= fsck.returncode == 0
+    m = {}
+    try:
+        m = json.loads((repo / "manifest.json").read_text())
+        print(f"✓ manifest parses — {m.get('config_files')} config files, "
+              f"{human_size(m.get('size_bytes', 0))}")
+    except Exception as e:
+        print(f"✗ manifest broken: {e}")
+        ok = False
+    leaked = []
+    for sub in ("home", "etc", "system"):
+        d = repo / sub
+        if not d.is_dir():
+            continue
+        for f in d.rglob("*"):
+            if f.is_file() and f.stat().st_size < MAX_FILE_BYTES:
+                _, hits = scrub(f.read_text(errors="replace"))
+                # redacted markers are fine; raw hits mean a leak
+                if hits and "[REDACTED" not in f.read_text(errors="replace"):
+                    leaked.append(str(f.relative_to(repo)))
+    print(("✓" if not leaked else "✗") +
+          f" secret scan ({len(leaked)} leaks)"
+          + (": " + ", ".join(leaked[:5]) if leaked else ""))
+    ok &= not leaked
+    hist = history(repo, limit=1)
+    if hist:
+        print(f"✓ latest snapshot {hist[0]['hash']} · "
+              f"{human_size(hist[0]['size_bytes'])} · {hist[0]['date']}")
+    return ok
+
+
 # ------------------------------------------------------------------- config
 def config_path(home=None):
     return (home or Path.home()) / ".config/deskprint/config.json"
@@ -589,7 +759,7 @@ def setup_flow(repo: Path, home: Path, remote="", create_github="",
             git(repo, "add", "-A")
             if git(repo, "diff", "--cached", "--quiet").returncode != 0:
                 ts = datetime.now().strftime("%Y%m%d-%H%M%S")
-                git(repo, "commit", "-m", f"deskprint snapshot {ts}")
+                git(repo, "commit", "-m", f"deskprint snapshot {ts}", check=True)
                 git(repo, "tag", f"snapshot-{ts}")
                 print(f"Committed snapshot-{ts} (local)")
     print("Deskprint is set up. Run `deskprint doctor` anytime to verify.")
@@ -694,7 +864,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="deskprint", description=__doc__.splitlines()[0])
     ap.add_argument("--version", action="version", version=f"deskprint {VERSION}")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("init", "capture", "push", "restore", "diff", "status", "schedule", "setup", "doctor", "config"):
+    for name in ("init", "capture", "push", "restore", "diff", "status", "schedule", "setup", "doctor", "config", "history", "changes", "verify"):
         p = sub.add_parser(name)
         p.add_argument("--repo", type=Path, default=None)
         if name == "init":
@@ -721,6 +891,9 @@ def main(argv=None):
             p.add_argument("--no-capture", action="store_true")
             p.add_argument("--yes", action="store_true",
                            help="non-interactive (use flags/defaults)")
+        if name == "changes":
+            p.add_argument("--from", dest="from_ref", default="HEAD~1")
+            p.add_argument("--to", dest="to_ref", default="HEAD")
         if name == "config":
             p.add_argument("key", nargs="?", default="")
             p.add_argument("value", nargs="?", default="")
@@ -770,6 +943,17 @@ def main(argv=None):
                        capture_now=not args.no_capture)
         else:
             interactive_setup(home)
+    elif args.cmd == "history":
+        for r in history(repo):
+            print(f"{r['date']}  {r['hash']}  {human_size(r['size_bytes']):>9}  "
+                  f"{r['config_files']} configs  {r['packages']} pkgs  {r['title']}")
+        bd = storage_breakdown(repo)
+        print("Storage: " + " · ".join(f"{k} {human_size(v)}"
+                                       for k, v in bd.items() if v))
+    elif args.cmd == "changes":
+        print_changes(repo, args.from_ref, args.to_ref)
+    elif args.cmd == "verify":
+        raise SystemExit(0 if verify(repo) else 1)
     elif args.cmd == "doctor":
         raise SystemExit(0 if doctor(repo, home) else 1)
     elif args.cmd == "config":
