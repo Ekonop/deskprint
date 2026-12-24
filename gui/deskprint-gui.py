@@ -379,6 +379,9 @@ def main():
     qml_engine.rootContext().setContextProperty("backend", backend)
     qml_path = Path(__file__).resolve().parent / "Main.qml"
     if not qml_path.is_file():
+        qml_path = (Path(sys.argv[0]).resolve().parent.parent
+                    / "share/deskprint/gui/Main.qml")
+    if not qml_path.is_file():
         qml_path = HOME / ".local/share/deskprint/gui/Main.qml"
     qml_engine.load(QUrl.fromLocalFile(str(qml_path)))
     if not qml_engine.rootObjects():
