@@ -123,17 +123,7 @@ export default function App() {
     <div className="shell" style={{ ["--accent" as any]: accent[0], ["--accent2" as any]: accent[1] }}>
       <aside className="sidebar">
         <div className="brand">
-          <div className="logo">
-            <svg viewBox="0 0 512 512" width="26" height="26" aria-label="Deskprint">
-              <g fill="none" stroke="#fff" strokeWidth="34" strokeLinecap="round">
-                <path d="M206 118 h100" />
-                <rect x="66" y="156" width="380" height="248" rx="36" />
-                <circle cx="316" cy="280" r="64" />
-              </g>
-              <circle cx="316" cy="280" r="20" fill="#fff" />
-              <circle cx="140" cy="218" r="16" fill="#fff" />
-            </svg>
-          </div>
+          <img className="logo" src="/favicon.png" alt="Deskprint" />
           <div>
             <div className="brand-name">Deskprint</div>
             <div className="brand-sub">desktop, remembered</div>

@@ -1,6 +1,13 @@
 # Deskprint
 
-<p align="center"><img src="assets/deskprint.png" width="128" alt="Deskprint icon" /></p>
+<p align="center"><img src="assets/banner.png" alt="Deskprint — desktop, remembered" /></p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/platform-Linux-6e7bff" alt="Linux" />
+  <img src="https://img.shields.io/badge/app-Tauri%202%20%2B%20Rust%20%2B%20React%2FTS-9d6bff" alt="Tauri 2 + Rust + React/TS" />
+  <img src="https://img.shields.io/badge/engine-Python%20stdlib-38c8d8" alt="Python stdlib engine" />
+  <img src="https://img.shields.io/badge/license-MIT-34d399" alt="MIT" />
+</p>
 
 **Snapshot your Linux desktop to git — and rebuild it anywhere.**
 
@@ -83,6 +90,7 @@ deskprint pin <ref> / note <ref> <text>     # mark / annotate snapshots
 - [User guide](docs/USER-GUIDE.md) — onboarding, settings, restore walkthrough
 - [Architecture](docs/ARCHITECTURE.md) — engine, app, data flow, security model
 - [Development](docs/DEVELOPMENT.md) — build, test, release
+- [Design language](docs/DESIGN.md) — tokens, icon, motion
 - [Changelog](CHANGELOG.md)
 
 ## Safety
