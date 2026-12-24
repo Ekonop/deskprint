@@ -299,7 +299,8 @@ def capture(repo: Path, home: Path, screenshot=False) -> dict:
         "groups.txt": run(["id", "-nG"]),
         "timezone.txt": run(["timedatectl", "show", "-p", "Timezone", "--value"]),
         "locale.txt": run(["locale"]),
-        "monitors.txt": run(["kscreen-doctor", "-o"]) or run(["xrandr", "--query"]),
+        "monitors.txt": (run(["kscreen-doctor", "-o"]) or run(["xrandr", "--query"])
+                         or "(no monitor output: kscreen-doctor and xrandr unavailable)"),
         "hardware.txt": "\n".join(filter(None, [run(["lspci"]), run(["lsusb"])])),
         "fonts.txt": "\n".join(sorted(set(
             run(["fc-list", ":", "family"]).splitlines()))) if have("fc-list") else "",
