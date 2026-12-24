@@ -64,9 +64,19 @@ password manager.
   (one `$HOME`-relative path per line) — they still go through secret
   scrubbing and size caps.
 
+## GUI + tray
+
+`deskprint-gui` is a KDE-native (Kirigami) window over the same engine:
+snapshot timeline, capture-now with drift indicator, "what changed?",
+restore plan/apply with confirm dialog, auto-snapshot toggle, and a
+system-tray icon (warning state when drift piles up; closing the window
+hides to tray). Package restore opens a terminal so sudo prompts are
+visible. Needs PyQt6; the CLI has no dependencies beyond Python + git.
+
 ## Requirements
 
-Python 3.9+, git. No other dependencies. Best on KDE Plasma + Arch-family
-(where it was born), works anywhere with graceful degradation.
+Python 3.9+, git. GUI additionally needs PyQt6 + Kirigami. Best on KDE
+Plasma + Arch-family (where it was born), works anywhere with graceful
+degradation.
 
 MIT licensed.

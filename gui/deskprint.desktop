@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Deskprint
+Comment=Snapshot your Linux desktop to git and rebuild it anywhere
+Exec=deskprint-gui
+Icon=camera-photo
+Categories=System;Utility;
+Keywords=backup;snapshot;dotfiles;kde;restore;
+StartupNotify=true
