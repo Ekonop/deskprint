@@ -12,6 +12,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 for cand in (Path(__file__).resolve().parent.parent,
+             Path(sys.argv[0]).resolve().parent.parent / "share/deskprint",
              Path.home() / ".local/share/deskprint",
              Path.home() / "Projects/deskprint"):
     if (cand / "deskprint.py").is_file():
